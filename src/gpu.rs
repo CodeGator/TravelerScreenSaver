@@ -842,16 +842,17 @@ impl Scene {
                 } else {
                     (core, halo)
                 };
+                // After spinning, its glow flashes: whiter, and brighter than the layer's own light.
+                let lit = cell.pulse * (0.35 + 0.65 * layer.scale);
+                let whiten = |color: [f32; 3]| color.map(|c| c + (1.0 - c) * 0.6 * cell.pulse);
+                let (core, halo) = (whiten(core), whiten(halo));
+                let opacity = layer.opacity * cell.brightness * shown;
                 self.symbols.push(Symbol {
                     rect: [cell.x - margin, cell.y - margin, quad, quad],
                     uv: tile_of(depth, cell.glyph % glyphs),
-                    core: [
-                        core[0],
-                        core[1],
-                        core[2],
-                        layer.opacity * cell.brightness * shown,
-                    ],
-                    halo: [halo[0], halo[1], halo[2], 0.0],
+                    core: [core[0], core[1], core[2], opacity + (1.0 - opacity) * lit],
+                    // The last number is how far the symbol is turned.
+                    halo: [halo[0], halo[1], halo[2], cell.turn],
                 });
             }
         }

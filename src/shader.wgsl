@@ -87,9 +87,14 @@ struct Symbol {
 
 struct Drawn {
     @builtin(position) position: vec4f,
-    @location(0) uv: vec2f,
+    // Where in the symbol's square, from 0 to 1.
+    @location(0) local: vec2f,
     @location(1) core: vec4f,
     @location(2) halo: vec3f,
+    // The symbol's place in the atlas.
+    @location(3) tile: vec4f,
+    // How far the symbol is turned, in radians.
+    @location(4) turn: f32,
 }
 
 @vertex
@@ -100,15 +105,24 @@ fn symbol_vertex(@builtin(vertex_index) index: u32, symbol: Symbol) -> Drawn {
 
     var out: Drawn;
     out.position = vec4f(clip, 0.0, 1.0);
-    out.uv = symbol.uv.xy + corner * symbol.uv.zw;
+    out.local = corner;
     out.core = symbol.core;
     out.halo = symbol.halo.rgb;
+    out.tile = symbol.uv;
+    out.turn = symbol.halo.w;
     return out;
 }
 
 @fragment
 fn symbol_fragment(in: Drawn) -> @location(0) vec4f {
-    let coverage = textureSample(atlas, smooth_sampler, in.uv).r;
+    // To turn the symbol, look it up from the other way round, inside its square.
+    let c = cos(in.turn);
+    let s = sin(in.turn);
+    let d = in.local - vec2f(0.5);
+    let q = vec2f(c * d.x - s * d.y, s * d.x + c * d.y) + vec2f(0.5);
+    let inside = select(0.0, 1.0, all(q >= vec2f(-0.001)) && all(q <= vec2f(1.001)));
+    let uv = in.tile.xy + clamp(q, vec2f(0.0), vec2f(1.0)) * in.tile.zw;
+    let coverage = textureSample(atlas, smooth_sampler, uv).r * inside;
     let color = mix(in.halo, in.core.rgb, smoothstep(0.4, 0.9, coverage));
     let alpha = coverage * in.core.a;
     return vec4f(color * alpha, alpha);

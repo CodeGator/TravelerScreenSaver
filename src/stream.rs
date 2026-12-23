@@ -77,10 +77,19 @@ const FILL_INS: f32 = 0.3;
 const SWAPS: f32 = 0.05;
 const SWAP_SPAN: f32 = 1.5;
 
-/// Very rarely a line of the front layer glitches: for a moment it tears sideways in pieces and
+/// The share of symbols that are turned a quarter, a half or three quarters of the way round
+/// when the data is made.
+const TURNED: f32 = 0.08;
+/// The share of symbols that, as they cross the screen, spin all the way round once. They spin
+/// over `SPIN_SPAN` cell widths, and then their glow flashes, fading over `PULSE_SPAN` more.
+const SPINS: f32 = 0.0002;
+const SPIN_SPAN: f32 = 1.0;
+const PULSE_SPAN: f32 = 2.5;
+
+/// Very rarely a line of any layer glitches: for a moment it tears sideways in pieces and
 /// its symbols flicker, then it comes back. Each line gets a chance in every `GLITCH_PERIOD`
 /// seconds, and the glitch lasts `GLITCH_SECONDS`.
-const GLITCHES: f32 = 0.002;
+const GLITCHES: f32 = 0.0007;
 const GLITCH_PERIOD: f64 = 3.0;
 const GLITCH_SECONDS: f64 = 0.45;
 /// How far a piece of a glitching line may be thrown, in cell widths, and how many cells are in
@@ -119,6 +128,10 @@ pub struct Cell {
     /// From -1 to 1: how far this swap's color is turned from the glow's opposite, so that
     /// the flashes are not all one color.
     pub shift: f32,
+    /// How far the symbol is turned, in radians.
+    pub turn: f32,
+    /// From 0 to 1: how much its glow flashes, after it has spun.
+    pub pulse: f32,
 }
 
 /// The top of a layer's first row. Each layer is shifted down by a different
@@ -157,11 +170,7 @@ impl View {
 
         let front = depth == LAYERS.len() - 1;
         (0..rows).flat_map(move |r| {
-            let glitch = if front {
-                glitching(seed, r, self.seconds)
-            } else {
-                None
-            };
+            let glitch = glitching(seed, r, self.seconds);
             (first..=last).filter_map(move |column| {
                 let empty = is_gap(seed, r, column, layer.gaps);
                 if empty && unit(hash(seed, r, column, 10)) >= FILL_INS {
@@ -169,7 +178,14 @@ impl View {
                 }
                 let own = hash(seed, r, column, 1);
                 let mut glyph = hash(seed, r, column, 2);
-                if unit(own) < LIVE {
+                let quarters = if unit(hash(seed, r, column, 70)) < TURNED {
+                    1 + (hash(seed, r, column, 71) >> 20) % 3
+                } else {
+                    0
+                };
+                let spins = unit(hash(seed, r, column, 72)) < SPINS;
+                // A turned or spinning symbol keeps its own shape, so that it can be seen turning.
+                if unit(own) < LIVE && quarters == 0 && !spins {
                     let period = 0.3 + 1.5 * f64::from(unit(own >> 24));
                     let turn = (self.seconds / period) as i64;
                     glyph = hash(seed, r, column, 3 + turn as u64);
@@ -212,6 +228,19 @@ impl View {
                     y += done * done * (3.0 - 2.0 * done) * row;
                     flash = (std::f32::consts::PI * done).sin().max(0.0);
                 }
+                // Some are made turned, and a very few spin as they cross.
+                let mut turn = quarters as f32 * std::f32::consts::FRAC_PI_2;
+                let mut pulse = 0.0;
+                if spins {
+                    let at = self.width * (0.1 + 0.85 * unit(hash(seed, r, column, 73)));
+                    let along = (plain_x - at) / cell;
+                    let done = (along / SPIN_SPAN).clamp(0.0, 1.0);
+                    turn += done * done * (3.0 - 2.0 * done) * std::f32::consts::TAU;
+                    let fading = ((along - SPIN_SPAN) / PULSE_SPAN).clamp(0.0, 1.0);
+                    if along > SPIN_SPAN {
+                        pulse = (1.0 - fading).powi(2);
+                    }
+                }
                 Some(Cell {
                     row: r,
                     column,
@@ -221,6 +250,8 @@ impl View {
                     brightness,
                     flash,
                     shift: 2.0 * unit(hash(seed, r, column, 22)) - 1.0,
+                    turn,
+                    pulse,
                 })
             })
         })
@@ -367,7 +398,7 @@ mod tests {
     fn a_line_very_rarely_glitches_for_a_moment() {
         let (mut glitching_now, mut checked) = (0, 0);
         for row in 0..20 {
-            for step in 0..2000 {
+            for step in 0..20_000 {
                 checked += 1;
                 if let Some(done) = glitching(5, row, f64::from(step) * 0.1) {
                     assert!((0.0..1.0).contains(&done));
@@ -384,28 +415,102 @@ mod tests {
 
     #[test]
     fn a_glitching_line_is_thrown_about_and_then_comes_back() {
+        for (depth, layer) in LAYERS.iter().enumerate() {
+            let cell = f64::from(32.0 * layer.scale * CELL_WIDTH);
+            let travelled = |seconds: f64| seconds * f64::from(64.0 * layer.speed);
+            // The first moment, past the start, when the middle of a glitch is under way.
+            let (row, seconds) = (0..20)
+                .flat_map(|row| (0..60_000).map(move |step| (row, 10.0 + f64::from(step) * 0.05)))
+                .find(|&(row, s)| {
+                    glitching(5 * 31 + depth as u64, row, s).is_some_and(|d| d > 0.3 && d < 0.7)
+                })
+                .expect("no glitch in a long time");
+            let moved = |row: i64, seconds: f64| {
+                view(seconds)
+                    .cells(depth)
+                    .filter(|c| c.row == row)
+                    .filter(|c| {
+                        let home = c.column as f64 * cell + travelled(seconds);
+                        (f64::from(c.x) - home).abs() > 1.0
+                    })
+                    .count()
+            };
+            assert!(moved(row, seconds) > 0, "layer {depth}");
+            assert_eq!(moved(row, seconds + 1.0), 0, "layer {depth}");
+        }
+    }
+
+    #[test]
+    fn some_symbols_are_turned_and_a_very_few_spin_and_flash() {
+        let (mut turned, mut total, mut pulsing) = (0, 0, 0);
+        for step in 0..60 {
+            for depth in 0..LAYERS.len() {
+                for cell in view(1_000.0 + f64::from(step) * 17.3).cells(depth) {
+                    total += 1;
+                    assert!(
+                        cell.turn >= 0.0
+                            && cell.turn
+                                <= 3.0 * std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU
+                    );
+                    assert!((0.0..=1.0).contains(&cell.pulse));
+                    if cell.turn > 0.0 {
+                        turned += 1;
+                    }
+                    if cell.pulse > 0.0 {
+                        pulsing += 1;
+                    }
+                }
+            }
+        }
+        let share = turned as f32 / total as f32;
+        assert!((0.05..0.12).contains(&share), "{share}");
+        assert!(pulsing * 500 < total, "{pulsing} of {total}");
+    }
+
+    #[test]
+    fn a_spinning_symbol_ends_where_it_began() {
+        // Find one that is spinning, and look at it again later, and well before.
         let depth = LAYERS.len() - 1;
-        let cell = 32.0 * CELL_WIDTH;
-        let travelled = |seconds: f64| seconds * 64.0;
-        // The first moment, past the start, when the middle of a glitch is under way.
-        let (row, seconds) = (0..20)
-            .flat_map(|row| (0..20_000).map(move |step| (row, 10.0 + f64::from(step) * 0.05)))
-            .find(|&(row, s)| {
-                glitching(5 * 31 + depth as u64, row, s).is_some_and(|d| d > 0.3 && d < 0.7)
-            })
-            .expect("no glitch in a long time");
-        let moved = |row: i64, seconds: f64| {
+        let found = (0..400).find_map(|step| {
+            let seconds = 1_000.0 + f64::from(step) * 3.1;
             view(seconds)
                 .cells(depth)
-                .filter(|c| c.row == row)
-                .filter(|c| {
-                    let home = c.column as f64 * f64::from(cell) + travelled(seconds);
-                    (f64::from(c.x) - home).abs() > 1.0
-                })
-                .count()
+                .find(|c| c.turn > 0.5 && c.turn % std::f32::consts::FRAC_PI_2 > 0.1)
+                .map(|c| (seconds, c.row, c.column))
+        });
+        let (seconds, row, column) = found.expect("nothing spun");
+        let turn_at = |seconds: f64| {
+            view(seconds)
+                .cells(depth)
+                .find(|c| c.row == row && c.column == column)
+                .map(|c| c.turn)
         };
-        assert!(moved(row, seconds) > 0);
-        assert_eq!(moved(row, seconds + 1.0), 0);
+        let quarter = std::f32::consts::FRAC_PI_2;
+        for later in [seconds + 20.0, seconds - 20.0] {
+            if let Some(turn) = turn_at(later) {
+                let off = turn % quarter;
+                assert!(off < 0.001 || quarter - off < 0.001, "{turn}");
+            }
+        }
+    }
+
+    #[test]
+    fn turned_symbols_keep_their_shape() {
+        let depth = LAYERS.len() - 1;
+        let shapes = |seconds: f64| {
+            view(seconds)
+                .cells(depth)
+                .filter(|c| c.turn > 0.0)
+                .map(|c| (c.row, c.column, c.glyph))
+                .collect::<Vec<_>>()
+        };
+        let (a, b) = (shapes(1_000.0), shapes(1_000.7));
+        assert!(!a.is_empty());
+        for cell in a {
+            if let Some(same) = b.iter().find(|o| o.0 == cell.0 && o.1 == cell.1) {
+                assert_eq!(same.2, cell.2);
+            }
+        }
     }
 
     #[test]
