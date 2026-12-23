@@ -1,7 +1,9 @@
 # TravelerScreenSaver
 
 A screen saver for Windows inspired by the TV show *Travelers*, written in Rust.
-It started as a port of CG.Traveler, an earlier screen saver written in C#.
+It is a port of my earlier screen saver, CG.Traveler, which was written in C#
+and based on an article about writing a screen saver (see
+[Acknowledgements](#acknowledgements)).
 
 ![A message from the future over the stream of symbols](docs/images/message.png)
 
@@ -83,8 +85,8 @@ does not lock the computer.
 - The symbols are the Travelers font by Mars Traveler, from
   [this thread on The RPF](https://www.therpf.com/forums/threads/travelers-font.299039/).
   Traveler Font Copyright (c) 2019 by Mars Traveler. All rights reserved.
-- The original C# version of this screen saver started from Frank McCown's
-  article on
+- This screen saver is a port of CG.Traveler, my earlier screen saver in C#. CG.Traveler was
+  based on Frank McCown's article on
   [writing a screen saver in .NET](https://sites.harding.edu/fmccown/screensaver/screensaver.html).
 
 ## License
