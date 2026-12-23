@@ -832,6 +832,16 @@ impl Scene {
                 if shown <= 0.0 {
                     continue;
                 }
+                // A symbol swapping places flashes in the contrasting color.
+                let (core, halo) = if cell.flash > 0.0 {
+                    let flash = contrasting(self.color, cell.shift);
+                    let blend = |color: [f32; 3]| {
+                        [0, 1, 2].map(|i| color[i] + (flash[i] - color[i]) * cell.flash)
+                    };
+                    (blend(core), blend(halo))
+                } else {
+                    (core, halo)
+                };
                 self.symbols.push(Symbol {
                     rect: [cell.x - margin, cell.y - margin, quad, quad],
                     uv: tile_of(depth, cell.glyph % glyphs),
@@ -994,6 +1004,35 @@ impl Scene {
 }
 
 /// Where a tile sits in the atlas, from 0 to 1.
+/// The widest turn of hue, in degrees, from the glow's opposite.
+const SHIFT: f32 = 50.0;
+
+/// A color that stands out from the glow: its opposite, or cyan if the glow is nearly gray,
+/// turned in hue by `shift` (from -1 to 1) times `SHIFT`.
+fn contrasting(color: [f32; 3], shift: f32) -> [f32; 3] {
+    let high = color[0].max(color[1]).max(color[2]);
+    let low = color[0].min(color[1]).min(color[2]);
+    let opposite = if high - low < 0.25 {
+        [0.0, 0.85, 1.0]
+    } else {
+        color.map(|c| high + low - c)
+    };
+    let (sin, cos) = (shift * SHIFT).to_radians().sin_cos();
+    let [r, g, b] = opposite;
+    [
+        r * (0.213 + cos * 0.787 - sin * 0.213)
+            + g * (0.715 - cos * 0.715 - sin * 0.715)
+            + b * (0.072 - cos * 0.072 + sin * 0.928),
+        r * (0.213 - cos * 0.213 + sin * 0.143)
+            + g * (0.715 + cos * 0.285 + sin * 0.140)
+            + b * (0.072 - cos * 0.072 - sin * 0.283),
+        r * (0.213 - cos * 0.213 - sin * 0.787)
+            + g * (0.715 - cos * 0.715 + sin * 0.715)
+            + b * (0.072 + cos * 0.928 + sin * 0.072),
+    ]
+    .map(|c| c.clamp(0.0, 1.0))
+}
+
 fn tile_at(column: usize, row: usize) -> [f32; 4] {
     let width = atlas::TILE as f32 / atlas::WIDTH as f32;
     let height = atlas::TILE as f32 / atlas::HEIGHT as f32;
@@ -1049,6 +1088,26 @@ fn symbol_buffer(gpu: &Gpu, size: u64) -> wgpu::Buffer {
 /// to the folder named by the `SNAPSHOTS` environment variable.
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_flash_contrasts_with_the_glow() {
+        let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.01);
+        assert!(close(
+            super::contrasting([1.0, 0.5, 0.0], 0.0),
+            [0.0, 0.5, 1.0]
+        ));
+        assert!(close(
+            super::contrasting([1.0, 1.0, 1.0], 0.0),
+            [0.0, 0.85, 1.0]
+        ));
+        // Turning the hue gives other colors, which still differ from the glow.
+        let (low, high) = (
+            super::contrasting([1.0, 0.5, 0.0], -1.0),
+            super::contrasting([1.0, 0.5, 0.0], 1.0),
+        );
+        assert!(!close(low, high));
+        assert!(low[2] > low[0] && high[2] > high[0]);
+    }
+
     use super::*;
     use crate::colors;
 

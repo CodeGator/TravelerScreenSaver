@@ -72,6 +72,34 @@ const DROP_FADE: f32 = 1.0;
 /// The share of empty places that get a symbol partway across, which then
 /// stays. It appears over the same distance that a dropout fades.
 const FILL_INS: f32 = 0.3;
+/// The share of front symbols, above a blank place, that swap places with it, and how many cell
+/// widths they take to do it, flashing as they go.
+const SWAPS: f32 = 0.05;
+const SWAP_SPAN: f32 = 1.5;
+
+/// Very rarely a line of the front layer glitches: for a moment it tears sideways in pieces and
+/// its symbols flicker, then it comes back. Each line gets a chance in every `GLITCH_PERIOD`
+/// seconds, and the glitch lasts `GLITCH_SECONDS`.
+const GLITCHES: f32 = 0.002;
+const GLITCH_PERIOD: f64 = 3.0;
+const GLITCH_SECONDS: f64 = 0.45;
+/// How far a piece of a glitching line may be thrown, in cell widths, and how many cells are in
+/// a piece.
+const GLITCH_THROW: f32 = 2.0;
+const GLITCH_PIECE: i64 = 5;
+
+/// How far through its glitch a line is, from 0 to 1, if it is glitching.
+fn glitching(seed: u64, row: i64, seconds: f64) -> Option<f32> {
+    let period = (seconds / GLITCH_PERIOD).floor();
+    let chance = hash(seed, row, period as i64, 30);
+    if unit(chance) >= GLITCHES {
+        return None;
+    }
+    let start =
+        f64::from(unit(hash(seed, row, period as i64, 31))) * (GLITCH_PERIOD - GLITCH_SECONDS);
+    let done = (seconds - period * GLITCH_PERIOD - start) / GLITCH_SECONDS;
+    (0.0..1.0).contains(&done).then_some(done as f32)
+}
 
 /// One visible symbol.
 #[derive(Debug, PartialEq)]
@@ -86,6 +114,11 @@ pub struct Cell {
     pub glyph: u32,
     /// From 0 to 1, so that the data is not evenly lit.
     pub brightness: f32,
+    /// From 0 to 1: how much the symbol flashes, as it swaps places with a blank.
+    pub flash: f32,
+    /// From -1 to 1: how far this swap's color is turned from the glow's opposite, so that
+    /// the flashes are not all one color.
+    pub shift: f32,
 }
 
 /// The top of a layer's first row. Each layer is shifted down by a different
@@ -122,7 +155,13 @@ impl View {
         let first = ((-f64::from(cell) - travelled) / f64::from(cell)).floor() as i64;
         let last = ((f64::from(self.width) - travelled) / f64::from(cell)).ceil() as i64;
 
+        let front = depth == LAYERS.len() - 1;
         (0..rows).flat_map(move |r| {
+            let glitch = if front {
+                glitching(seed, r, self.seconds)
+            } else {
+                None
+            };
             (first..=last).filter_map(move |column| {
                 let empty = is_gap(seed, r, column, layer.gaps);
                 if empty && unit(hash(seed, r, column, 10)) >= FILL_INS {
@@ -135,11 +174,22 @@ impl View {
                     let turn = (self.seconds / period) as i64;
                     glyph = hash(seed, r, column, 3 + turn as u64);
                 }
-                let x = (column as f64 * f64::from(cell) + travelled) as f32;
+                let mut x = (column as f64 * f64::from(cell) + travelled) as f32;
+                let plain_x = x;
+                if let Some(done) = glitch {
+                    // Pieces of the line are thrown about, more at the middle of the glitch.
+                    let strength = (std::f32::consts::PI * done).sin();
+                    let step = (self.seconds * 30.0) as u64;
+                    let piece = hash(seed, r, column.div_euclid(GLITCH_PIECE), 40 + step);
+                    x += (2.0 * unit(piece) - 1.0) * GLITCH_THROW * cell * strength;
+                    if unit(hash(seed, r, column, 50 + step)) < 0.5 * strength {
+                        glyph = hash(seed, r, column, 60 + step);
+                    }
+                }
                 // Some symbols fade out partway across the screen.
                 let mut brightness = 0.62 + 0.38 * unit(own >> 40);
                 let at = self.width * (0.1 + 0.85 * unit(own >> 8));
-                let passed = ((x - at) / (DROP_FADE * cell)).clamp(0.0, 1.0);
+                let passed = ((plain_x - at) / (DROP_FADE * cell)).clamp(0.0, 1.0);
                 if empty {
                     // A symbol turns up in a place that was empty.
                     brightness *= passed;
@@ -149,17 +199,37 @@ impl View {
                 if brightness <= 0.0 {
                     return None;
                 }
+                // Now and then a symbol swaps places with the blank below it.
+                let mut y = top + r as f32 * row;
+                let mut flash = 0.0;
+                if front
+                    && !empty
+                    && unit(hash(seed, r, column, 20)) < SWAPS
+                    && is_hole(seed, r + 1, column, layer.gaps)
+                {
+                    let at = self.width * (0.1 + 0.85 * unit(hash(seed, r, column, 21)));
+                    let done = ((plain_x - at) / (SWAP_SPAN * cell)).clamp(0.0, 1.0);
+                    y += done * done * (3.0 - 2.0 * done) * row;
+                    flash = (std::f32::consts::PI * done).sin().max(0.0);
+                }
                 Some(Cell {
                     row: r,
                     column,
                     x,
-                    y: top + r as f32 * row,
+                    y,
                     glyph: glyph as u32,
                     brightness,
+                    flash,
+                    shift: 2.0 * unit(hash(seed, r, column, 22)) - 1.0,
                 })
             })
         })
     }
+}
+
+/// Whether a place stays empty all the way across.
+fn is_hole(seed: u64, row: i64, column: i64, share: f32) -> bool {
+    is_gap(seed, row, column, share) && unit(hash(seed, row, column, 10)) >= FILL_INS
 }
 
 /// Smooth noise along each row, so that gaps come in runs.
@@ -261,6 +331,81 @@ mod tests {
             };
             assert!(count(0.85, 1.0) < count(0.0, 0.15), "layer {depth}");
         }
+    }
+
+    #[test]
+    fn a_few_symbols_swap_places_with_blanks_below() {
+        let depth = LAYERS.len() - 1;
+        let row = 32.0 * ROW_HEIGHT;
+        let (mut flashing, mut total) = (0, 0);
+        let mut shifts = Vec::new();
+        for step in 0..40 {
+            for cell in view(1_000.0 + f64::from(step) * 13.7).cells(depth) {
+                total += 1;
+                assert!((0.0..=1.0).contains(&cell.flash));
+                if cell.flash > 0.0 {
+                    flashing += 1;
+                    shifts.push(cell.shift);
+                    // It moves down, by less than a row, to a place that is empty.
+                    let home = row_top(depth, row) + cell.row as f32 * row;
+                    assert!(cell.y > home && cell.y < home + row, "{} {home}", cell.y);
+                    assert!(is_hole(
+                        view(0.0).seed.wrapping_mul(31).wrapping_add(depth as u64),
+                        cell.row + 1,
+                        cell.column,
+                        LAYERS[depth].gaps
+                    ));
+                }
+            }
+        }
+        assert!(flashing > 0, "none flashed");
+        assert!(shifts.iter().any(|&s| s < -0.3) && shifts.iter().any(|&s| s > 0.3));
+        assert!(flashing * 200 < total, "{flashing} of {total}");
+    }
+
+    #[test]
+    fn a_line_very_rarely_glitches_for_a_moment() {
+        let (mut glitching_now, mut checked) = (0, 0);
+        for row in 0..20 {
+            for step in 0..2000 {
+                checked += 1;
+                if let Some(done) = glitching(5, row, f64::from(step) * 0.1) {
+                    assert!((0.0..1.0).contains(&done));
+                    glitching_now += 1;
+                }
+            }
+        }
+        assert!(glitching_now > 0, "none glitched");
+        assert!(
+            glitching_now * 200 < checked,
+            "{glitching_now} of {checked}"
+        );
+    }
+
+    #[test]
+    fn a_glitching_line_is_thrown_about_and_then_comes_back() {
+        let depth = LAYERS.len() - 1;
+        let cell = 32.0 * CELL_WIDTH;
+        let travelled = |seconds: f64| seconds * 64.0;
+        // The first moment, past the start, when the middle of a glitch is under way.
+        let (row, seconds) = (0..20)
+            .flat_map(|row| (0..20_000).map(move |step| (row, 10.0 + f64::from(step) * 0.05)))
+            .find(|&(row, s)| {
+                glitching(5 * 31 + depth as u64, row, s).is_some_and(|d| d > 0.3 && d < 0.7)
+            })
+            .expect("no glitch in a long time");
+        let moved = |row: i64, seconds: f64| {
+            view(seconds)
+                .cells(depth)
+                .filter(|c| c.row == row)
+                .filter(|c| {
+                    let home = c.column as f64 * f64::from(cell) + travelled(seconds);
+                    (f64::from(c.x) - home).abs() > 1.0
+                })
+                .count()
+        };
+        assert!(moved(row, seconds) > 0);
+        assert_eq!(moved(row, seconds + 1.0), 0);
     }
 
     #[test]
