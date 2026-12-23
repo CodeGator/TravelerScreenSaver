@@ -1,14 +1,13 @@
 # TravelerScreenSaver
 
 A screen saver for Windows inspired by the TV show *Travelers*, written in Rust.
+It started as a port of CG.Traveler, an earlier screen saver written in C#.
 
-- Your desktop tears away into layers of symbols streaming from left to right,
-  with a faint back channel running the other way.
-- Now and then the future sends a message. Its letters are pulled from symbols
-  in the stream, translated and set into place. Alerts are brighter, and the
-  critical ones are red.
-- Moving the mouse or pressing a key cuts the connection.
-- It can also start when the mouse rests in a corner of the screen.
+![A message from the future over the stream of symbols](docs/images/message.png)
+
+![A message being translated, its letters flying in from the stream](docs/images/translating.png)
+
+![A critical alert, red and framed](docs/images/critical.png)
 
 ## Install
 
@@ -62,23 +61,12 @@ Copy `TravelerScreenSaver.scr` somewhere permanent, then right click it and choo
 
 ## Messages
 
-A message arrives 45 to 90 seconds after the screen saver starts, and then
-every 2 to 5 minutes. Choose **Messages...** in Settings to add, edit and delete
-them, or to restore the built-in ones.
+Settings has a window for managing the messages; choose **Messages...**.
 
-Your list is kept in `%APPDATA%\CodeGator\TravelerScreenSaver\messages.txt`,
-one message per line:
-
-```
-# A comment
-An ordinary message, in the chosen color.
-!An alert, brighter.
-!!A critical alert, red and framed.
-A first line|and a second.
-Traveler {ID} is at {LAT} N, {LON} W, {ELEVATION} meters up.
-```
-
-The words in braces become new random numbers each time.
+<p>
+  <img alt="The Settings window" src="docs/images/settings.png" width="304" align="top">
+  <img alt="The Messages window" src="docs/images/messages.png" width="560" align="top">
+</p>
 
 ## Hot corner
 
