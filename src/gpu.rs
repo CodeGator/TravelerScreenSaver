@@ -5,7 +5,7 @@ use crate::backchannel;
 use crate::dissolve::{self, MAX_ROWS, TRAIL, Tear, WAITING};
 use crate::glitch;
 use crate::options::Options;
-use crate::stream::{CELL_WIDTH, LAYERS, View, hash};
+use crate::stream::{CELL_WIDTH, LAYERS, ROW_HEIGHT, View, hash, row_top};
 use bytemuck::{Pod, Zeroable};
 
 /// Colors are written as they are, with no gamma conversion, so that the
@@ -491,10 +491,8 @@ impl Scene {
         };
         self.symbols.clear();
         for (depth, layer) in LAYERS.iter().enumerate() {
-            // The return channel runs just behind the front layer.
-            if depth == LAYERS.len() - 1 {
-                self.collect_traffic(glyphs, seconds, progress);
-            }
+            // Each layer's return traffic runs just behind it.
+            self.collect_traffic(depth, glyphs, seconds, progress);
             let size = self.symbol * layer.scale;
             // A tile is larger than its symbol, to make room for the glow.
             let quad = size * atlas::TILE as f32 / atlas::GLYPH as f32;
@@ -549,9 +547,16 @@ impl Scene {
         self.tear.top + lane as f32 * self.tear.row_height + 1.02 * self.symbol
     }
 
-    /// The small packets heading back the other way.
-    fn collect_traffic(&mut self, glyphs: u32, seconds: f64, progress: f32) {
-        let size = self.symbol * backchannel::SCALE;
+    /// The small packets heading back the other way, at one depth.
+    fn collect_traffic(&mut self, depth: usize, glyphs: u32, seconds: f64, progress: f32) {
+        let layer = &LAYERS[depth];
+        let size = backchannel::size(depth, self.symbol);
+        // Fainter the further away, though not as faint as the data.
+        let strength = [0.70, 0.74, 0.80, 0.84][depth];
+        // This layer's own rows, to sit in the gaps between them.
+        let symbol = self.symbol * layer.scale;
+        let row_height = symbol * ROW_HEIGHT;
+        let top = row_top(depth, row_height);
         let quad = size * atlas::TILE as f32 / atlas::GLYPH as f32;
         let margin = (quad - size) / 2.0;
         let [r, g, b] = self.color;
@@ -563,11 +568,13 @@ impl Scene {
             self.speed,
             seconds,
         );
-        for packet in packets {
-            let y = self.lane_top(packet.lane);
+        for packet in packets.into_iter().filter(|p| p.depth == depth) {
+            // The row of this layer nearest to the packet's lane.
+            let near = ((self.lane_top(packet.lane) - top) / row_height).floor();
+            let y = top + near * row_height + 1.02 * symbol;
             for i in 0..packet.length {
                 let x = packet.x + i as f32 * backchannel::spacing(size);
-                let shown = self.shown(x + 6.0 * self.symbol, y, progress);
+                let shown = self.shown(x + (layer.lag + 2.0) * self.symbol, y, progress);
                 if shown <= 0.0 {
                     continue;
                 }
@@ -577,9 +584,9 @@ impl Scene {
                 let glyph = pick % glyphs;
                 self.symbols.push(Symbol {
                     rect: [x - margin, y - margin, quad, quad],
-                    uv: tile_of(LAYERS.len() - 2, glyph),
+                    uv: tile_of(depth, glyph),
                     // Redder than the data, to mark it as another channel.
-                    core: [r, g * 0.66, b.max(0.14), 0.80 * shown],
+                    core: [r, g * 0.66, b.max(0.14), strength * shown],
                     halo: [r * 0.9, g * 0.32, b, 0.0],
                 });
             }

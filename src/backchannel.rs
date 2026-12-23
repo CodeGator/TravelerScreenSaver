@@ -1,13 +1,13 @@
 //! The return channel: short packets of small symbols running right to left,
-//! in the gaps between the front rows, as a listener keeping in step with the
-//! talker. During the opening it also probes for a connection.
+//! in the gaps between rows at every depth, as a listener keeping in step with
+//! the talker. During the opening it also probes for a connection.
 //!
 //! Like the stream, nothing is stored; it is all worked out from the time.
 
 use crate::dissolve;
-use crate::stream::{CELL_WIDTH, hash, unit};
+use crate::stream::{CELL_WIDTH, LAYERS, hash, unit};
 
-/// Symbol size, as a fraction of the front layer's.
+/// Symbol size, as a fraction of the size of the layer it travels in.
 pub const SCALE: f32 = 0.52;
 /// Probes are larger, to be seen against the desktop.
 pub const PROBE_SCALE: f32 = 0.80;
@@ -31,6 +31,8 @@ pub struct Packet {
     pub x: f32,
     /// Which gap between rows it is in, counting down from the top.
     pub lane: usize,
+    /// Which layer of the stream it travels in, as an index into `LAYERS`.
+    pub depth: usize,
     /// How many symbols it has.
     pub length: usize,
     /// Stays with the packet as it moves, to pick its symbols.
@@ -58,6 +60,12 @@ pub fn symbol(packet: u64, place: usize, seconds: f64) -> Option<u32> {
     Some(hash(packet, version, place, 212) as u32)
 }
 
+/// The symbol size of a packet at some depth, given the front layer's. The
+/// furthest layers are not shrunk all the way, so that they can still be seen.
+pub fn size(depth: usize, symbol: f32) -> f32 {
+    symbol * LAYERS[depth].scale.max(0.66) * SCALE
+}
+
 /// The distance between the symbols of a packet.
 pub fn spacing(size: f32) -> f32 {
     size * CELL_WIDTH * 1.1
@@ -73,12 +81,14 @@ pub fn traffic(
     speed: f32,
     seconds: f64,
 ) -> Vec<Packet> {
-    let longest = f64::from(spacing(symbol * SCALE)) * LONGEST as f64;
     let period = f64::from(width) * 1.2;
-    let travelled = seconds * f64::from(speed * SPEED);
     let mut packets = Vec::new();
     for lane in 0..lanes {
         let row = lane as i64;
+        // Neighbouring lanes take turns at the depths. Further ones are slower.
+        let depth = (lane + (seed % LAYERS.len() as u64) as usize) % LAYERS.len();
+        let longest = f64::from(spacing(size(depth, symbol))) * LONGEST as f64;
+        let travelled = seconds * f64::from(speed * SPEED * LAYERS[depth].speed);
         let offset = f64::from(unit(hash(seed, row, 0, 200))) * period;
         // Each packet may be up to half a period late, which spaces them
         // unevenly.
@@ -96,6 +106,7 @@ pub fn traffic(
                 packets.push(Packet {
                     x,
                     lane,
+                    depth,
                     length,
                     id: roll,
                 });
@@ -127,6 +138,7 @@ pub fn probes(seed: u64, lanes: usize, width: f32, symbol: f32, progress: f32) -
                 x: width - age * (width + length as f32 * step),
                 // Keep clear of the top and bottom edges.
                 lane: 1 + (id >> 8) as usize % lanes.saturating_sub(3).max(1),
+                depth: LAYERS.len() - 1,
                 length,
                 id,
             })
@@ -148,9 +160,22 @@ mod tests {
         assert!(!before.is_empty());
         for packet in &before {
             if let Some(later) = after.iter().find(|p| p.id == packet.id) {
-                assert!((packet.x - later.x - 2.8).abs() < 0.01);
+                let step = 2.8 * LAYERS[packet.depth].speed;
+                assert!((packet.x - later.x - step).abs() < 0.01);
             }
         }
+    }
+
+    #[test]
+    fn packets_are_shared_between_the_layers() {
+        let mut counts = [0; LAYERS.len()];
+        for i in 0..200 {
+            at(f64::from(i) * 7.3)
+                .iter()
+                .for_each(|p| counts[p.depth] += 1);
+        }
+        let total: usize = counts.iter().sum();
+        assert!(counts.iter().all(|&c| c > total / 8), "{counts:?}");
     }
 
     #[test]
