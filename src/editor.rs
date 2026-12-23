@@ -17,7 +17,7 @@ const ID_WORDS: i32 = 202;
 const ID_NOTE: i32 = 203;
 const ID_NEW: i32 = 204;
 const ID_DELETE: i32 = 205;
-const ID_RESTORE: i32 = 206;
+const ID_REMOVE_OWN: i32 = 206;
 
 // An edit control message, which windows-sys does not define here.
 const EM_SETLIMITTEXT: u32 = 0x00C5;
@@ -35,6 +35,9 @@ thread_local! {
     /// Set while the window fills its own controls, which report that as a
     /// change.
     static FILLING: Cell<bool> = const { Cell::new(false) };
+    /// How many of the messages, from the top, come with the screen saver. Those are always sent,
+    /// and cannot be changed here. The user's own come after them.
+    static BUILT_IN: Cell<usize> = const { Cell::new(0) };
 }
 
 fn item(window: HWND, id: i32) -> HWND {
@@ -95,16 +98,18 @@ fn fill_editor(window: HWND) {
         .map_or_else(String::new, |t| t.words.replace('|', "\r\n"));
     set_text(window, ID_WORDS, &words);
     FILLING.set(false);
+    let fixed = chosen(window).is_some_and(|i| i < BUILT_IN.get());
     for id in [ID_KIND, ID_WORDS, ID_DELETE] {
         // SAFETY: A handle that is stale or null only makes the call fail.
-        unsafe { EnableWindow(item(window, id), i32::from(text.is_some())) };
+        unsafe { EnableWindow(item(window, id), i32::from(text.is_some() && !fixed)) };
     }
-    note(window, text.as_ref());
+    note(window, text.as_ref(), fixed);
 }
 
 /// Warns when a message cannot be shown as written.
-fn note(window: HWND, text: Option<&Text>) {
+fn note(window: HWND, text: Option<&Text>, built_in: bool) {
     let note = match text {
+        Some(_) if built_in => "This one comes with the screen saver, so it cannot be changed.",
         Some(text) if !messages::fits(&text.words) => {
             "Too long: the end of this message will be cut off."
         }
@@ -159,7 +164,7 @@ fn take_edit(window: HWND) {
         row.as_ptr() as isize,
     );
     send(window, ID_LIST, LB_SETCURSEL, index, 0);
-    note(window, Some(&text));
+    note(window, Some(&text), false);
 }
 
 fn add(window: HWND) {
@@ -197,12 +202,9 @@ fn confirm(window: HWND, question: &str) -> bool {
     unsafe { MessageBoxW(window, question.as_ptr(), title.as_ptr(), style) == IDYES }
 }
 
-fn restore(window: HWND) {
-    if confirm(
-        window,
-        "Replace this list with the built in messages? Your own will be removed.",
-    ) {
-        TEXTS.with(|texts| *texts.borrow_mut() = messages::built_in());
+fn remove_own(window: HWND) {
+    if confirm(window, "Remove all of your own messages?") {
+        TEXTS.with(|texts| texts.borrow_mut().truncate(BUILT_IN.get()));
         CHANGED.set(true);
         fill_list(window, Some(0));
     }
@@ -222,8 +224,9 @@ fn save(window: HWND) {
     if !CHANGED.get() {
         return close(window);
     }
-    let texts = TEXTS.with(|texts| texts.borrow().clone());
-    match messages::save(&texts) {
+    // The built in messages are not kept, as they always come with the screen saver.
+    let own = TEXTS.with(|texts| texts.borrow()[BUILT_IN.get()..].to_vec());
+    match messages::save(&own) {
         Ok(()) => close(window),
         Err(error) => error_box_over(
             window,
@@ -249,7 +252,10 @@ pub fn show(owner: HWND) {
             );
         }
     };
-    TEXTS.with(|texts| *texts.borrow_mut() = loaded);
+    let mut all = messages::built_in();
+    BUILT_IN.set(all.len());
+    all.extend(loaded);
+    TEXTS.with(|texts| *texts.borrow_mut() = all);
     CHANGED.set(false);
 
     // Act as a modal dialog.
@@ -300,7 +306,7 @@ pub fn show(owner: HWND) {
     for (name, id, bounds) in [
         ("New", ID_NEW, [12, 460, 82, 28]),
         ("Delete", ID_DELETE, [102, 460, 82, 28]),
-        ("Restore Built-in", ID_RESTORE, [192, 460, 124, 28]),
+        ("Remove Mine", ID_REMOVE_OWN, [192, 460, 124, 28]),
         ("OK", IDOK, [376, 460, 82, 28]),
         ("Cancel", IDCANCEL, [466, 460, 82, 28]),
     ] {
@@ -328,7 +334,7 @@ unsafe extern "system" fn editor_proc(
                 ID_WORDS if notice == EN_CHANGE => take_edit(window),
                 ID_NEW => add(window),
                 ID_DELETE => delete(window),
-                ID_RESTORE => restore(window),
+                ID_REMOVE_OWN => remove_own(window),
                 IDOK => save(window),
                 IDCANCEL => cancel(window),
                 _ => {}

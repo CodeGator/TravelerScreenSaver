@@ -68,19 +68,28 @@ MEDIC: A PATIENT WILL ARRIVE AT 0340. BE READY.
 HISTORIAN UPDATE FOLLOWS. COMMIT IT TO MEMORY.
 ENGINEER: THE REPAIR CANNOT WAIT PAST FRIDAY.
 REMINDER: PROTOCOL 5 REMAINS IN EFFECT.
+TRAVELER {ID}: YOUR HOST'S RENT IS DUE FRIDAY. PAY IT.
+REMINDER: THE HOST'S MEDICAL CONDITION HAS BEEN CORRECTED. DO NOT DRAW ATTENTION TO IT.
 T.E.L.L. CONFIRMED //|ELEVATION: {ELEVATION}M //|LAT: {LAT}° N //|LON: {LON}° W
 TRAVELER {ID} // TEAM LEADER //|STATUS: ACTIVE
+TEAM STATUS //|MEMBERS ACTIVE: 5 //|HOSTS STABLE: 5 //|DIVERGENCE: 0.02%
+TRANSMISSION ORIGIN: [REDACTED]|CONSCIOUSNESS TRANSFER WINDOW: CLOSED
 !!TRAVELER 001 // STATUS: ROGUE //|PRIORITY: TERMINATE.
 STAND BY FOR FURTHER INSTRUCTIONS.
 !DO NOT BOARD THE 8:15 TRAIN.
 !YOUR COVER MAY BE COMPROMISED. CHANGE YOUR ROUTINE.
 !TRAVELER {ID} IS OVERDUE. REPORT ANY CONTACT.
 !POWER FAILURE IN SECTOR 4 IN ONE HOUR. PREPARE.
+!THE FACTION HAS COMPROMISED THIS CHANNEL. SWITCH TO THE BACKUP.
+!TRAVELER {ID} HAS LEFT THE TEAM WITHOUT AUTHORIZATION. DO NOT ENGAGE.
+!A PERSON IS WHERE THE RECORDS SAY THEY ARE NOT. FIND OUT WHY.
 !!ABORT THE MISSION. LEAVE THE BUILDING NOW.
 !!PROTOCOL ALPHA: TOP PRIORITY. DO WHATEVER IT TAKES TO RESOLVE THE ISSUE AT HAND.
 !!PROTOCOL EPSILON: THREAT TO ARCHIVE DETECTED. INITIATE BACKUP TRANSPORT PROCEDURES.
 !!PROTOCOL OMEGA: THE DIRECTOR WILL NO LONGER BE INTERVENING IN THIS TIMELINE.
 !!DIRECTIVE OVERRIDE: SELF-TERMINATE.
+!!THE FACTION IS INSIDE THE TEAM. TRUST NO ONE.
+!!TIMELINE DIVERGENCE EXCEEDS TOLERANCE. SEAL THE FACILITY.
 !MESSENGER SHUTOFF SCRIPT: ACTIVE. INTERRUPT VISUAL CONTACT AFTER 20 SECONDS.
 ";
 
@@ -155,12 +164,32 @@ fn own_file() -> Option<PathBuf> {
     file_of("TravelerScreenSaver")
 }
 
-/// The user's list, or the built in messages if they have not made one or it
-/// cannot be read.
+/// What the user's list holds that does not come with the screen saver, with nothing repeated.
+fn own_only(texts: Vec<Text>) -> Vec<Text> {
+    let built = built_in();
+    let mut own: Vec<Text> = Vec::new();
+    for text in texts {
+        if !built.contains(&text) && !own.contains(&text) {
+            own.push(text);
+        }
+    }
+    own
+}
+
+/// The built in messages, and the user's own after them.
+fn merged(own: &str) -> Vec<Text> {
+    let mut all = built_in();
+    all.extend(own_only(parse(own)));
+    all
+}
+
+/// Every message that can be sent: the built in ones, and the user's own if they have made any
+/// and the file can be read.
 pub fn load() -> Vec<Text> {
-    own_file()
-        .and_then(|file| read_limited(&file).ok())
-        .map_or_else(built_in, |bytes| parse(&String::from_utf8_lossy(&bytes)))
+    match own_file().and_then(|file| read_limited(&file).ok()) {
+        Some(bytes) => merged(&String::from_utf8_lossy(&bytes)),
+        None => built_in(),
+    }
 }
 
 /// Far more than any list of messages needs.
@@ -187,25 +216,24 @@ fn read_text(file: &Path) -> std::io::Result<String> {
     })
 }
 
-/// A list that is going to be written back, so it must be read exactly. It is
-/// an error if there is one that cannot be.
+/// The user's own messages, which are going to be written back, so they must be read exactly.
+/// It is an error if there is a list that cannot be.
 pub fn load_to_edit() -> std::io::Result<Vec<Text>> {
     match own_file() {
         Some(file) => read_exactly(&file),
-        None => Ok(built_in()),
+        None => Ok(Vec::new()),
     }
 }
 
 fn read_exactly(file: &Path) -> std::io::Result<Vec<Text>> {
     match read_text(file) {
-        Ok(words) => Ok(parse(&words)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(built_in()),
+        Ok(words) => Ok(own_only(parse(&words))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error),
     }
 }
 
-/// Moves a list made under an earlier name of the program. Such a list added
-/// to the built in messages rather than replacing them.
+/// Moves a list made under an earlier name of the program.
 pub fn carry_over(old_name: &str) -> std::io::Result<()> {
     match (file_of(old_name), own_file()) {
         (Some(old), Some(new)) => carry(&old, &new),
@@ -217,8 +245,7 @@ fn carry(old: &Path, new: &Path) -> std::io::Result<()> {
     if new.try_exists()? || !old.try_exists()? {
         return Ok(());
     }
-    let mut texts = built_in();
-    texts.extend(parse(&String::from_utf8_lossy(&read_limited(old)?)));
+    let texts = parse(&String::from_utf8_lossy(&read_limited(old)?));
     write_list(new, &texts)?;
     // Kept, but not to be carried over again.
     std::fs::rename(old, old.with_file_name("messages-0.2.0.txt"))
@@ -261,15 +288,16 @@ fn written(texts: &[Text], notes: &str) -> String {
     file
 }
 
-/// Keeps the user's list. A list that matches the built in one is not kept, so
-/// that new built in messages still arrive with later versions.
+/// Keeps the user's own messages. The built in ones are never kept in the file, so that new ones
+/// still arrive with later versions, and the user's own are sent along with them.
 pub fn save(texts: &[Text]) -> std::io::Result<()> {
     let file = own_file().ok_or(std::io::ErrorKind::NotFound)?;
     write_list(&file, texts)
 }
 
 fn write_list(file: &Path, texts: &[Text]) -> std::io::Result<()> {
-    if parse(&written(texts, "")) == built_in() {
+    let texts = own_only(parse(&written(texts, "")));
+    if texts.is_empty() {
         return match std::fs::remove_file(file) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
@@ -284,7 +312,7 @@ fn write_list(file: &Path, texts: &[Text]) -> std::io::Result<()> {
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    replace(file, &written(texts, &notes))
+    replace(file, &written(&texts, &notes))
 }
 
 /// Writes all of a file or none of it, by putting a new one in its place.
@@ -660,7 +688,7 @@ mod tests {
     fn will_not_edit_what_it_cannot_read() {
         let folder = folder("read");
         let file = folder.join("messages.txt");
-        assert_eq!(read_exactly(&file).unwrap(), built_in());
+        assert!(read_exactly(&file).unwrap().is_empty());
         std::fs::write(&file, b"caf\xe9").unwrap();
         assert!(read_exactly(&file).is_err());
         // A folder cannot be read as a file.
@@ -707,13 +735,44 @@ mod tests {
         std::fs::write(&old, "!Run").unwrap();
         carry(&old, &new).unwrap();
         let texts = read_exactly(&new).unwrap();
-        assert_eq!(texts.len(), built_in().len() + 1);
-        assert_eq!(texts.last(), parse("!Run").last());
+        assert_eq!(texts, parse("!Run"));
         assert!(!old.exists());
         // Restoring the built in list must not bring the old one back.
         std::fs::remove_file(&new).unwrap();
         carry(&old, &new).unwrap();
         assert!(!new.exists());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_built_in_messages_are_always_sent_with_the_users_own() {
+        let built = built_in();
+        // Nothing of their own: just the built in ones.
+        assert_eq!(merged(""), built);
+        // Their own come after, and a built in message in their file is not sent twice.
+        let file = format!("{}\n!Run\nRun\n!Run\n", written(&built[..3], ""));
+        let all = merged(&file);
+        assert_eq!(all.len(), built.len() + 2);
+        assert_eq!(all[..built.len()], built);
+        assert_eq!(all[built.len()..], parse("!Run\nRun"));
+    }
+
+    #[test]
+    fn only_the_users_own_messages_are_saved() {
+        let folder = folder("own");
+        let file = folder.join("messages.txt");
+        let mut texts = built_in();
+        // Only built in messages: nothing is kept.
+        std::fs::write(&file, "Old\n").unwrap();
+        write_list(&file, &texts).unwrap();
+        assert!(!file.exists());
+        texts.extend(parse("!Run"));
+        write_list(&file, &texts).unwrap();
+        assert_eq!(read_exactly(&file).unwrap(), parse("!Run"));
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            format!("{HEADER}\n!Run\n")
+        );
         std::fs::remove_dir_all(folder).unwrap();
     }
 

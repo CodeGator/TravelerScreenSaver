@@ -65,7 +65,9 @@ Copy `TravelerScreenSaver.scr` somewhere permanent, then right click it and choo
 
 ## Messages
 
-Settings has a window for managing the messages; choose **Messages...**.
+Settings has a window for managing the messages; choose **Messages...**. The messages that
+come with the screen saver are always sent, and yours are sent along with them. The built-in ones
+are listed first and cannot be changed, so new ones still arrive with later versions.
 
 <p>
   <img alt="The Settings window" src="docs/images/settings.png" width="304" align="top">
