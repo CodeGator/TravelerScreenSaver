@@ -13,6 +13,9 @@ pub fn desktop(area: RECT) -> Option<Picture> {
     if width <= 0 || height <= 0 {
         return None;
     }
+    // SAFETY: Every object made here is checked or harmless when null, and is released before
+    // returning. `bits` is read only once the section is known to exist, as `width * height * 4`
+    // bytes, and copied before the section is deleted.
     unsafe {
         let screen = GetDC(null_mut());
         let memory = CreateCompatibleDC(screen);

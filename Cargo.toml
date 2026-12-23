@@ -2,6 +2,8 @@
 name = "TravelerScreenSaver"
 version = "0.4.0"
 edition = "2024"
+# The oldest it is tested with: the pin in .github/workflows.
+rust-version = "1.100"
 description = "A Travelers-inspired screen saver for Windows."
 license = "MIT"
 publish = false
@@ -18,7 +20,7 @@ serde_json = "1"
 wgpu = { version = "31.0.1", default-features = false, features = ["dx12", "wgsl", "std"] }
 
 [dependencies.windows-sys]
-version = "0.61"
+version = "0.101"
 features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
@@ -33,6 +35,9 @@ features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ]
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
 
 [profile.release]
 lto = true

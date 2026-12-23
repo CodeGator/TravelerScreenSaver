@@ -9,6 +9,7 @@ use crate::options::Options;
 use crate::stream::{CELL_WIDTH, LAYERS, ROW_HEIGHT, View, hash, row_top, unit};
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashSet;
+use std::sync::{Arc, OnceLock};
 
 /// Colors are written as they are, with no gamma conversion, so that the
 /// captured desktop looks exactly as it did.
@@ -86,6 +87,8 @@ pub struct Gpu {
     atlas: wgpu::TextureView,
     glyphs: u32,
     lettered: bool,
+    /// The first error the device reported.
+    failure: Arc<OnceLock<String>>,
 }
 
 impl Gpu {
@@ -99,6 +102,14 @@ impl Gpu {
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
                 .map_err(|e| format!("The graphics device failed to start: {e}"))?;
+
+        // Left to itself, wgpu panics on an error. Keep it, to be reported
+        // once the screen has been given back.
+        let failure = Arc::new(OnceLock::new());
+        let first = Arc::clone(&failure);
+        device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+            let _ = first.set(error.to_string());
+        }));
 
         let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
         let layout = bind_group_layout(&device);
@@ -176,7 +187,7 @@ impl Gpu {
             &symbols.mips,
         );
 
-        Ok(Self {
+        let gpu = Self {
             instance,
             adapter,
             device,
@@ -188,7 +199,18 @@ impl Gpu {
             atlas,
             glyphs: symbols.glyphs,
             lettered: symbols.lettered,
-        })
+            failure,
+        };
+        gpu.check()?;
+        Ok(gpu)
+    }
+
+    /// An error once the device has reported one.
+    pub fn check(&self) -> Result<(), String> {
+        match self.failure.get() {
+            Some(error) => Err(format!("The graphics device failed: {error}")),
+            None => Ok(()),
+        }
     }
 }
 
@@ -762,9 +784,17 @@ impl Scene {
             seed: self.seed,
         };
         self.symbols.clear();
+        let packets = backchannel::traffic(
+            self.seed,
+            self.tear.rows(),
+            self.width as f32,
+            self.symbol,
+            self.speed,
+            seconds,
+        );
         for (depth, layer) in LAYERS.iter().enumerate() {
             // Each layer's return traffic runs just behind it.
-            self.collect_traffic(depth, glyphs, seconds, progress);
+            self.collect_traffic(&packets, depth, glyphs, seconds, progress);
             let size = self.symbol * layer.scale;
             // A tile is larger than its symbol, to make room for the glow.
             let quad = size * atlas::TILE as f32 / atlas::GLYPH as f32;
@@ -824,7 +854,14 @@ impl Scene {
     }
 
     /// The small packets heading back the other way, at one depth.
-    fn collect_traffic(&mut self, depth: usize, glyphs: u32, seconds: f64, progress: f32) {
+    fn collect_traffic(
+        &mut self,
+        packets: &[backchannel::Packet],
+        depth: usize,
+        glyphs: u32,
+        seconds: f64,
+        progress: f32,
+    ) {
         let layer = &LAYERS[depth];
         let size = backchannel::size(depth, self.symbol);
         // Fainter the further away, though not as faint as the data.
@@ -836,15 +873,7 @@ impl Scene {
         let quad = size * atlas::TILE as f32 / atlas::GLYPH as f32;
         let margin = (quad - size) / 2.0;
         let [r, g, b] = self.color;
-        let packets = backchannel::traffic(
-            self.seed,
-            self.tear.rows(),
-            self.width as f32,
-            self.symbol,
-            self.speed,
-            seconds,
-        );
-        for packet in packets.into_iter().filter(|p| p.depth == depth) {
+        for packet in packets.iter().filter(|p| p.depth == depth) {
             // The row of this layer nearest to the packet's lane.
             let near = ((self.lane_top(packet.lane) - top) / row_height).floor();
             let y = top + near * row_height + 1.02 * symbol;
@@ -1130,6 +1159,16 @@ mod tests {
         // The collapse ends with nothing but the desktop.
         scene.draw(&gpu, &view, 6.0, 1.0, Some(1.0));
         assert!(read_back(&gpu, &texture) == desktop.pixels);
+        assert_eq!(gpu.check(), Ok(()));
+    }
+
+    #[test]
+    fn a_device_error_is_kept_instead_of_panicking() {
+        let gpu = Gpu::new().unwrap();
+        assert_eq!(gpu.check(), Ok(()));
+        // Larger than any texture may be.
+        target(&gpu, 1 << 20, 1);
+        assert!(gpu.check().is_err());
     }
 
     #[test]
@@ -1203,5 +1242,6 @@ mod tests {
             start.elapsed().as_secs_f64() * 5.0,
             gpu.adapter.get_info().name
         );
+        assert_eq!(gpu.check(), Ok(()));
     }
 }

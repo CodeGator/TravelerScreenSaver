@@ -1,8 +1,8 @@
 //! The Messages window, where the messages from the future are written.
 
 use crate::messages::{self, Level, Text};
-use crate::settings::{child, dialog, run_dialog};
-use crate::win::{error_box, wide};
+use crate::settings::{child, dialog, dialog_gone, run_dialog};
+use crate::win::{error_box_over, wide};
 use std::cell::{Cell, RefCell};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
@@ -38,15 +38,20 @@ thread_local! {
 }
 
 fn item(window: HWND, id: i32) -> HWND {
+    // SAFETY: A handle that is stale or null only makes the call fail.
     unsafe { GetDlgItem(window, id) }
 }
 
 fn send(window: HWND, id: i32, message: u32, wparam: usize, lparam: isize) -> isize {
+    // SAFETY: A handle that is stale or null only makes the call fail. Callers that pass a pointer
+    // in lparam keep what it points to alive.
     unsafe { SendDlgItemMessageW(window, id, message, wparam, lparam) }
 }
 
 fn set_text(window: HWND, id: i32, text: &str) {
     let text = wide(text);
+    // SAFETY: A handle that is stale or null only makes the call fail. The strings are NUL
+    // terminated and outlive the call.
     unsafe { SetDlgItemTextW(window, id, text.as_ptr()) };
 }
 
@@ -91,6 +96,7 @@ fn fill_editor(window: HWND) {
     set_text(window, ID_WORDS, &words);
     FILLING.set(false);
     for id in [ID_KIND, ID_WORDS, ID_DELETE] {
+        // SAFETY: A handle that is stale or null only makes the call fail.
         unsafe { EnableWindow(item(window, id), i32::from(text.is_some())) };
     }
     note(window, text.as_ref());
@@ -118,8 +124,13 @@ fn take_edit(window: HWND) {
     let Some(index) = chosen(window) else {
         return;
     };
-    let mut buffer = vec![0u16; 1024];
-    let length = unsafe { GetDlgItemTextW(window, ID_WORDS, buffer.as_mut_ptr(), 1024) };
+    // A message from the file can be longer than the box lets one be typed.
+    let edit = item(window, ID_WORDS);
+    // SAFETY: A handle that is stale or null only makes the call fail.
+    let size = unsafe { GetWindowTextLengthW(edit) }.max(0) + 1;
+    let mut buffer = vec![0u16; size as usize];
+    // SAFETY: The buffer holds `size` characters.
+    let length = unsafe { GetWindowTextW(edit, buffer.as_mut_ptr(), size) };
     let words = String::from_utf16_lossy(&buffer[..length as usize])
         .replace('\r', "")
         .replace('\n', "|");
@@ -162,6 +173,7 @@ fn add(window: HWND) {
     });
     CHANGED.set(true);
     fill_list(window, Some(last));
+    // SAFETY: A handle that is stale or null only makes the call fail.
     unsafe { SetFocus(item(window, ID_WORDS)) };
 }
 
@@ -181,6 +193,7 @@ fn delete(window: HWND) {
 fn confirm(window: HWND, question: &str) -> bool {
     let (question, title) = (wide(question), wide("Messages"));
     let style = MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2;
+    // SAFETY: The strings are NUL terminated and outlive the call.
     unsafe { MessageBoxW(window, question.as_ptr(), title.as_ptr(), style) == IDYES }
 }
 
@@ -196,6 +209,7 @@ fn restore(window: HWND) {
 }
 
 fn close(window: HWND) {
+    // SAFETY: A handle that is stale or null only makes the call fail.
     unsafe {
         // Before destroying, so that the owner is what gets the focus.
         EnableWindow(GetWindow(window, GW_OWNER), TRUE);
@@ -211,7 +225,10 @@ fn save(window: HWND) {
     let texts = TEXTS.with(|texts| texts.borrow().clone());
     match messages::save(&texts) {
         Ok(()) => close(window),
-        Err(error) => error_box(&format!("Failed to save the messages!\nError: {error}")),
+        Err(error) => error_box_over(
+            window,
+            &format!("Failed to save the messages!\nError: {error}"),
+        ),
     }
 }
 
@@ -226,13 +243,17 @@ pub fn show(owner: HWND) {
     let loaded = match messages::load_to_edit() {
         Ok(texts) => texts,
         Err(error) => {
-            return error_box(&format!("Failed to read your messages!\nError: {error}"));
+            return error_box_over(
+                owner,
+                &format!("Failed to read your messages!\nError: {error}"),
+            );
         }
     };
     TEXTS.with(|texts| *texts.borrow_mut() = loaded);
     CHANGED.set(false);
 
     // Act as a modal dialog.
+    // SAFETY: A handle that is stale or null only makes the call fail.
     unsafe { EnableWindow(owner, FALSE) };
     let window = dialog("Messages", owner, WIDTH, HEIGHT, Some(editor_proc));
 
@@ -287,6 +308,7 @@ pub fn show(owner: HWND) {
     }
 
     fill_list(window, Some(0));
+    // SAFETY: A handle that is stale or null only makes the call fail.
     unsafe { SetFocus(item(window, ID_LIST)) };
     run_dialog(window);
 }
@@ -312,7 +334,10 @@ unsafe extern "system" fn editor_proc(
                 _ => {}
             }
         }
+        // SAFETY: These are the arguments Windows passed to the window procedure.
+        WM_NCDESTROY => return unsafe { dialog_gone(window, message, wparam, lparam) },
         WM_CLOSE => cancel(window),
+        // SAFETY: These are the arguments Windows passed to the window procedure.
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
     0

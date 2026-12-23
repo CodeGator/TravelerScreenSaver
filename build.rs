@@ -226,7 +226,7 @@ SOFTWARE.
 
 fn licenses() {
     use std::io::Write;
-    let lock = std::fs::read_to_string("Cargo.lock").unwrap_or_default();
+    let lock = std::fs::read_to_string("Cargo.lock").expect("read Cargo.lock");
     let dirs = registry_dirs();
     let mut texts: Vec<String> = vec![];
     let mut seen: HashMap<String, usize> = HashMap::new();
@@ -317,7 +317,7 @@ fn licenses() {
     let json = serde_json::json!({ "components": comps, "texts": texts }).to_string();
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR")).join("licenses.json.z");
     let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
-    let _ = enc.write_all(json.as_bytes());
-    let data = enc.finish().unwrap_or_default();
+    enc.write_all(json.as_bytes()).expect("compress licenses");
+    let data = enc.finish().expect("compress licenses");
     std::fs::write(&out, data).expect("write licenses");
 }

@@ -10,6 +10,8 @@ pub enum Mode {
     Run,
     /// `/w`: watch for the mouse resting in the hot corner.
     Watch,
+    /// `/x`: for the uninstaller. Take away what starts at sign in.
+    Forget,
 }
 
 pub fn parse(args: &[String]) -> Result<Mode, String> {
@@ -17,27 +19,25 @@ pub fn parse(args: &[String]) -> Result<Mode, String> {
         return Ok(Mode::Settings);
     };
 
-    let mut first = first.to_lowercase().trim().to_string();
-    let mut second = String::new();
-
+    let first = first.trim().to_lowercase();
     // Windows may pass the handle joined to the switch, as in "/c:1234".
-    if first.chars().count() > 2 {
-        second = first.chars().skip(3).collect::<String>().trim().to_string();
-        first = first.chars().take(2).collect();
-    } else if args.len() > 1 {
-        second = args[1].trim().to_string();
-    }
+    let (switch, joined) = match first.split_once(':') {
+        Some((switch, value)) => (switch, Some(value.trim())),
+        None => (first.as_str(), None),
+    };
+    let value = joined.or_else(|| args.get(1).map(|a| a.trim()));
 
-    match first.as_str() {
+    match switch {
         "/c" => Ok(Mode::Settings),
         "/s" => Ok(Mode::Run),
         "/w" => Ok(Mode::Watch),
-        "/p" => second
-            .parse()
+        "/x" => Ok(Mode::Forget),
+        "/p" => value
+            .and_then(|v| v.parse().ok())
             .map(Mode::Preview)
-            .map_err(|_| "Sorry, but the expected window handle was not provided.".to_string()),
+            .ok_or_else(|| "Sorry, but the expected window handle was not provided.".to_string()),
         _ => Err(format!(
-            "Sorry, but the command line argument '{first}' is not valid."
+            "Sorry, but the command line argument '{switch}' is not valid."
         )),
     }
 }
@@ -57,6 +57,7 @@ mod tests {
         assert_eq!(parse_all(&["/C:132456"]), Ok(Mode::Settings));
         assert_eq!(parse_all(&["/S"]), Ok(Mode::Run));
         assert_eq!(parse_all(&["/w"]), Ok(Mode::Watch));
+        assert_eq!(parse_all(&["/x"]), Ok(Mode::Forget));
         assert_eq!(parse_all(&["/p", "4242"]), Ok(Mode::Preview(4242)));
         assert_eq!(parse_all(&["/p:4242"]), Ok(Mode::Preview(4242)));
     }
@@ -65,6 +66,9 @@ mod tests {
     fn rejects_bad_input() {
         assert!(parse_all(&["/p"]).is_err());
         assert!(parse_all(&["/p", "abc"]).is_err());
-        assert!(parse_all(&["/x"]).is_err());
+        assert!(parse_all(&["/z"]).is_err());
+        // Nothing may be run into the switch.
+        assert!(parse_all(&["/p1234"]).is_err());
+        assert!(parse_all(&["/sjunk"]).is_err());
     }
 }

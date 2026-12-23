@@ -45,6 +45,7 @@ impl Display {
         index: usize,
     ) -> Result<Self, String> {
         let mut client = RECT::default();
+        // SAFETY: `client` is a local for the call to fill.
         unsafe { GetClientRect(window, &mut client) };
         let size = (client.right.max(1) as u32, client.bottom.max(1) as u32);
 
@@ -52,8 +53,11 @@ impl Display {
             NonZeroIsize::new(window as isize).ok_or("There is no window.")?,
         );
         handle.hinstance = NonZeroIsize::new(instance() as isize);
-        // SAFETY: the windows outlive their surfaces; `play` drops the
-        // displays before it returns and nothing destroys them earlier.
+        // SAFETY: the handle is of a live window, and `play` drops the displays
+        // before it returns. Full screen windows last as long as the program.
+        // A preview window can be destroyed sooner, along with the box that
+        // holds it; drawing then stops, and DXGI answers any call already
+        // under way with an error.
         let surface = unsafe {
             gpu.instance
                 .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
@@ -76,6 +80,8 @@ impl Display {
             wgpu::PresentMode::AutoNoVsync
         };
         surface.configure(&gpu.device, &config);
+        // A surface that was never set up must not be drawn to.
+        gpu.check()?;
 
         let color = colors::argb(&options.glow_color);
         let seed = Instant::now().elapsed().as_nanos() as u64 + clock_seed() + index as u64;
@@ -91,6 +97,10 @@ impl Display {
     /// Returns false when there was nothing to draw on.
     fn draw(&mut self, gpu: &Gpu, seconds: f64, progress: f32, collapse: Option<f32>) -> bool {
         use wgpu::CurrentSurfaceTexture::*;
+        // SAFETY: A handle that is stale or null only makes the call fail.
+        if unsafe { IsWindow(self.window) } == 0 {
+            return false;
+        }
         match self.surface.get_current_texture() {
             Success(frame) | Suboptimal(frame) => {
                 let view = frame.texture.create_view(&Default::default());
@@ -117,6 +127,7 @@ fn clock_seed() -> u64 {
 pub fn run(options: &Options) -> Result<(), String> {
     register()?;
     let mut monitors: Vec<RECT> = Vec::new();
+    // SAFETY: The callback gets the address of `monitors`, which outlives the enumeration.
     unsafe {
         EnumDisplayMonitors(
             null_mut(),
@@ -124,6 +135,10 @@ pub fn run(options: &Options) -> Result<(), String> {
             Some(collect_monitor),
             &mut monitors as *mut _ as LPARAM,
         );
+    }
+    // With no window, nothing could ever ask this to stop.
+    if monitors.is_empty() {
+        return Err("No monitor was found.".to_string());
     }
     // Look at the desktop before anything covers it.
     let pictures: Vec<_> = monitors.iter().map(|&m| capture::desktop(m)).collect();
@@ -145,20 +160,23 @@ pub fn run(options: &Options) -> Result<(), String> {
         }
         displays.push(display);
     }
+    // The graphics card has its own copies now.
+    drop(pictures);
     for display in &displays {
+        // SAFETY: A handle that is stale or null only makes the call fail.
         unsafe { ShowWindow(display.window, SW_SHOW) };
     }
     if let Some(display) = displays.first() {
         take_focus(display.window);
     }
-    play(&gpu, displays, dissolve::SECONDS);
-    Ok(())
+    play(&gpu, displays, dissolve::SECONDS)
 }
 
 /// Brings a window to the front and gives it the keyboard. Windows refuses
 /// this to a program started in the background, unless it first shares input
 /// with the program in front.
 fn take_focus(window: HWND) {
+    // SAFETY: Takes handles and no pointers, and input is detached again if it was attached.
     unsafe {
         let front = GetWindowThreadProcessId(GetForegroundWindow(), null_mut());
         let own = GetCurrentThreadId();
@@ -175,20 +193,28 @@ fn take_focus(window: HWND) {
 pub fn preview(options: &Options, parent: HWND) -> Result<(), String> {
     register()?;
     let mut bounds = RECT::default();
+    // SAFETY: `bounds` is a local for the call to fill.
     if unsafe { GetClientRect(parent, &mut bounds) } == 0 {
         return Err("The preview window could not be found.".to_string());
     }
     let gpu = Gpu::new()?;
     let window = create(0, WS_CHILD | WS_VISIBLE, bounds, parent)?;
     // Marks the window as one that ignores input.
+    // SAFETY: The window is our own, and the value is a flag, not a pointer.
     unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, 1) };
     let display = Display::new(&gpu, options, window, None, 0)?;
-    play(&gpu, vec![display], 0.0);
-    Ok(())
+    let played = play(&gpu, vec![display], 0.0);
+    // The preview box can go at any moment, and failing to draw in it as it
+    // goes is no fault.
+    // SAFETY: A handle that is stale or null only makes the call fail.
+    if unsafe { IsWindow(window) } == 0 {
+        return Ok(());
+    }
+    played
 }
 
-/// Animates until asked to quit.
-fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64) {
+/// Animates until asked to quit, or until the graphics device fails.
+fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64) -> Result<(), String> {
     let started = Instant::now();
     let mut stopping: Option<Instant> = None;
     let mut message = MSG::default();
@@ -196,8 +222,10 @@ fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64) {
     let mut held = keys_down();
     let interactive = displays
         .first()
+        // SAFETY: A handle that is stale or null only makes the call fail.
         .is_some_and(|d| unsafe { GetWindowLongPtrW(d.window, GWLP_USERDATA) } == 0);
     'running: loop {
+        // SAFETY: `message` is a local, filled before it is used.
         unsafe {
             while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if message.message == WM_QUIT {
@@ -207,7 +235,11 @@ fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64) {
                 DispatchMessageW(&message);
             }
         }
+        if gpu.check().is_err() {
+            break;
+        }
         // The preview box can vanish along with the dialog that held it.
+        // SAFETY: A handle that is stale or null only makes the call fail.
         if displays.iter().any(|d| unsafe { IsWindow(d.window) } == 0) {
             break;
         }
@@ -243,12 +275,33 @@ fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64) {
     }
     // Give the desktop back before spending any time cleaning up.
     for display in &displays {
+        // SAFETY: A handle that is stale or null only makes the call fail.
         unsafe { ShowWindow(display.window, SW_HIDE) };
     }
+    gpu.check()
+}
+
+/// Takes this thread's full screen windows off the screen, so that they do not
+/// cover the report of what went wrong.
+pub fn hide_windows() {
+    // SAFETY: The callback takes no data.
+    unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(hide_window), 0) };
+}
+
+unsafe extern "system" fn hide_window(window: HWND, _: LPARAM) -> windows_sys::core::BOOL {
+    let mut class = [0u16; 64];
+    // SAFETY: The buffer is a local, and its true length is given.
+    let length = unsafe { GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) };
+    if String::from_utf16_lossy(&class[..length.max(0) as usize]) == CLASS {
+        // SAFETY: A handle that is stale or null only makes the call fail.
+        unsafe { ShowWindow(window, SW_HIDE) };
+    }
+    TRUE
 }
 
 /// Which keys and mouse buttons are down.
 fn keys_down() -> [bool; 255] {
+    // SAFETY: Takes no pointers.
     std::array::from_fn(|key| key > 0 && unsafe { GetAsyncKeyState(key as i32) } < 0)
 }
 
@@ -258,6 +311,8 @@ unsafe extern "system" fn collect_monitor(
     bounds: *mut RECT,
     data: LPARAM,
 ) -> windows_sys::core::BOOL {
+    // SAFETY: `data` is the vector that `run` lent to EnumDisplayMonitors, which calls this before
+    // it returns, and `bounds` is valid for the call.
     unsafe { (*(data as *mut Vec<RECT>)).push(*bounds) };
     TRUE
 }
@@ -270,6 +325,8 @@ fn register() -> Result<(), String> {
         lpszClassName: name.as_ptr(),
         ..Default::default()
     };
+    // SAFETY: `class` and the name it points to outlive the call, and the procedure has the
+    // signature Windows expects.
     if unsafe { RegisterClassW(&class) } == 0 {
         return Err("The window class could not be registered.".to_string());
     }
@@ -278,6 +335,7 @@ fn register() -> Result<(), String> {
 
 fn create(extended_style: u32, style: u32, bounds: RECT, parent: HWND) -> Result<HWND, String> {
     let class = wide(CLASS);
+    // SAFETY: The strings are NUL terminated and outlive the call.
     let window = unsafe {
         CreateWindowExW(
             extended_style,
@@ -309,6 +367,8 @@ unsafe extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // SAFETY: These are the arguments Windows passed to the window procedure. The pointers given to
+    // the calls inside are to locals.
     unsafe {
         let preview = GetWindowLongPtrW(window, GWLP_USERDATA) != 0;
         match message {

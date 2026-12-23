@@ -26,6 +26,7 @@ use windows_sys::Win32::UI::HiDpi::*;
 
 fn main() {
     std::panic::set_hook(Box::new(|info| {
+        saver::hide_windows();
         win::error_box(&format!("FATAL ERROR!\nError: {info}"));
     }));
 
@@ -45,6 +46,7 @@ fn main() {
     } else {
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
     };
+    // SAFETY: Takes one of the constants Windows defines.
     unsafe { SetProcessDpiAwarenessContext(awareness) };
 
     if matches!(mode, Mode::Settings | Mode::Run) {
@@ -56,6 +58,8 @@ fn main() {
         Mode::Settings => settings::show(&options),
         Mode::Run => saver::report(saver::run(&options)),
         Mode::Watch => hotspot::watch(),
+        // No one to tell, and nothing should hold up an uninstall.
+        Mode::Forget => drop(hotspot::forget()),
         Mode::Preview(parent) => saver::report(saver::preview(&options, parent as _)),
     }
 }

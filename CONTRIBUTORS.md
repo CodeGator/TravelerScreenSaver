@@ -8,12 +8,14 @@ Each heading starting with ## is a group. Each person is one line, in one of the
 - **[Name](https://example.com)**: what they did
 - **Name**: what they did
 
+What they did may be left off, along with its colon.
+
 Add a person only with their agreement, under the name they want to be shown by.
 -->
 
 ## People
 
-- **Martin Cook** ([@martycook](https://github.com/martycook)): Creator and developer
+- **Martin Cook** ([@martycook](https://github.com/martycook))
 
 ## AI models
 

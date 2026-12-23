@@ -4,6 +4,7 @@
 //! No Windows or GPU code lives here.
 
 use crate::stream::{hash, unit};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,8 +175,32 @@ fn own_file() -> Option<PathBuf> {
 /// cannot be read.
 pub fn load() -> Vec<Text> {
     own_file()
-        .and_then(|file| std::fs::read(file).ok())
+        .and_then(|file| read_limited(&file).ok())
         .map_or_else(built_in, |bytes| parse(&String::from_utf8_lossy(&bytes)))
+}
+
+/// Far more than any list of messages needs.
+const LARGEST: u64 = 1 << 20;
+
+/// Reads a whole list, or fails if it is too large to be one.
+fn read_limited(file: &Path) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)?
+        .take(LARGEST + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LARGEST {
+        return Err(std::io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(bytes)
+}
+
+fn read_text(file: &Path) -> std::io::Result<String> {
+    String::from_utf8(read_limited(file)?).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "The file is not UTF-8 text.",
+        )
+    })
 }
 
 /// A list that is going to be written back, so it must be read exactly. It is
@@ -188,7 +213,7 @@ pub fn load_to_edit() -> std::io::Result<Vec<Text>> {
 }
 
 fn read_exactly(file: &Path) -> std::io::Result<Vec<Text>> {
-    match std::fs::read_to_string(file) {
+    match read_text(file) {
         Ok(words) => Ok(parse(&words)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(built_in()),
         Err(error) => Err(error),
@@ -209,15 +234,29 @@ fn carry(old: &Path, new: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     let mut texts = built_in();
-    texts.extend(parse(&String::from_utf8_lossy(&std::fs::read(old)?)));
+    texts.extend(parse(&String::from_utf8_lossy(&read_limited(old)?)));
     write_list(new, &texts)?;
     // Kept, but not to be carried over again.
     std::fs::rename(old, old.with_file_name("messages-0.2.0.txt"))
 }
 
+/// The first line of a list that was written here.
+const HEADER: &str = "# Messages for TravelerScreenSaver.";
+
+/// The comments the user has put in a list, one to a line.
+fn comments(file: &str) -> String {
+    file.trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with('#') && *line != HEADER)
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
 /// Writes messages in the form that `parse` reads, leaving out empty ones.
-fn written(texts: &[Text]) -> String {
-    let mut file = String::from("# Messages for TravelerScreenSaver.\n");
+/// `notes` are comment lines, which go above them.
+fn written(texts: &[Text], notes: &str) -> String {
+    let mut file = format!("{HEADER}\n{notes}");
     for text in texts {
         // These would be taken as marks.
         let words = text
@@ -246,21 +285,48 @@ pub fn save(texts: &[Text]) -> std::io::Result<()> {
 }
 
 fn write_list(file: &Path, texts: &[Text]) -> std::io::Result<()> {
-    if parse(&written(texts)) == built_in() {
+    if parse(&written(texts, "")) == built_in() {
         return match std::fs::remove_file(file) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
         };
     }
+    // The user's comments stay, gathered at the top.
+    let notes = match read_text(file) {
+        Ok(old) => comments(&old),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    std::fs::write(file, written(texts))
+    replace(file, &written(texts, &notes))
+}
+
+/// Writes all of a file or none of it, by putting a new one in its place.
+fn replace(file: &Path, contents: &str) -> std::io::Result<()> {
+    let new = file.with_extension("tmp");
+    let done = std::fs::File::create(&new)
+        .and_then(|mut new| {
+            new.write_all(contents.as_bytes())?;
+            new.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&new, file));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    done
 }
 
 /// Whether all of a message can be shown, whatever numbers it is given.
 pub fn fits(words: &str) -> bool {
-    lines(&filled(words, 0)).len() <= LINES
+    // The longest of each number that `filled` can give.
+    let longest = words
+        .replace("{ID}", "9999")
+        .replace("{ELEVATION}", "159")
+        .replace("{LAT}", "47.7500")
+        .replace("{LON}", "122.4500");
+    lines(&longest).len() <= LINES
 }
 
 /// Whether every character of a message can be drawn.
@@ -583,7 +649,7 @@ mod tests {
 
     #[test]
     fn a_saved_list_reads_back() {
-        assert_eq!(parse(&written(&built_in())), built_in());
+        assert_eq!(parse(&written(&built_in(), "")), built_in());
         let text = |level, words: &str| Text {
             level,
             words: words.to_string(),
@@ -594,7 +660,7 @@ mod tests {
             text(Level::Message, "  "),
         ];
         assert_eq!(
-            parse(&written(&typed)),
+            parse(&written(&typed, "")),
             [
                 text(Level::Message, "1 priority|stand by"),
                 text(Level::Alert, "Run")
@@ -619,6 +685,38 @@ mod tests {
         assert!(read_exactly(&file).is_err());
         // A folder cannot be read as a file.
         assert!(read_exactly(&folder).is_err());
+        std::fs::write(&file, vec![b'x'; LARGEST as usize + 1]).unwrap();
+        assert!(read_exactly(&file).is_err());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn saving_keeps_the_comments() {
+        let folder = folder("save");
+        let file = folder.join("messages.txt");
+        std::fs::write(&file, "\u{feff}# mine\nHello\n  #Not yet\n").unwrap();
+        // Twice, so that the header is not gathered up with them.
+        for _ in 0..2 {
+            write_list(&file, &parse("!Run")).unwrap();
+        }
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            format!("{HEADER}\n# mine\n#Not yet\n!Run\n")
+        );
+        // Nothing is left beside it.
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_save_that_fails_leaves_the_list_alone() {
+        let folder = folder("fail");
+        let file = folder.join("messages.txt");
+        std::fs::write(&file, "Hello\n").unwrap();
+        // The new file cannot be made where a folder already is.
+        std::fs::create_dir(file.with_extension("tmp")).unwrap();
+        assert!(write_list(&file, &parse("!Run")).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "Hello\n");
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -643,6 +741,9 @@ mod tests {
     fn knows_what_cannot_be_shown() {
         assert!(fits("one|two|three|four|five|six"));
         assert!(!fits("one|two|three|four|five|six|seven"));
+        // Fits only while the elevation has fewer than three figures.
+        let tight = format!("a|b|c|d|e|{} {{ELEVATION}}", "x".repeat(LINE - 3));
+        assert!(!fits(&tight));
         assert!(drawable("Lat 47° {LAT}"));
         assert!(!drawable("caf\u{e9}"));
     }

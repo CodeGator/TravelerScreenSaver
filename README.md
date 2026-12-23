@@ -37,6 +37,8 @@ Copy `TravelerScreenSaver.scr` somewhere permanent, then right click it and choo
 | `/s` | Run full screen on every monitor |
 | `/p <handle>` | Draw in the preview box |
 | `/c` or none | Show the settings |
+| `/w` | Watch the hot corner |
+| `/x` | Remove the Run key entry, for the uninstaller |
 
 ## Where things are
 
@@ -72,7 +74,8 @@ Settings has a window for managing the messages; choose **Messages...**.
 
 Choose a corner in Settings and press OK. A small background process
 (`/w`) then watches the mouse, and is added to your Run key so that it starts
-when you sign in. Choosing "Off" removes it. Starting the screen saver this way
+when you sign in. Choosing "Off" removes it, and so does uninstalling, for the
+person who uninstalls. Starting the screen saver this way
 does not lock the computer.
 
 ## Acknowledgements

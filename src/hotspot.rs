@@ -81,6 +81,8 @@ unsafe extern "system" fn collect(
     bounds: *mut RECT,
     data: LPARAM,
 ) -> windows_sys::core::BOOL {
+    // SAFETY: `data` is the vector that `waiting_in` lent to EnumDisplayMonitors, which calls this
+    // before it returns, and `bounds` is valid for the call.
     unsafe { (*(data as *mut Vec<RECT>)).push(*bounds) };
     TRUE
 }
@@ -90,6 +92,8 @@ fn waiting_in(corner: Corner) -> bool {
     let mut point = POINT::default();
     let mut screens: Vec<RECT> = Vec::new();
     let mut running = 0i32;
+    // SAFETY: Every pointer is to a local of the type the call fills, and the vector outlives the
+    // enumeration that fills it.
     unsafe {
         // Fails while the computer is locked.
         if GetCursorPos(&mut point) == 0 {
@@ -117,12 +121,15 @@ fn waiting_in(corner: Corner) -> bool {
 pub fn watch() {
     let name = wide(r"Local\TravelerScreenSaver_HotCorner");
     // Held until the process ends, so that only one watches.
+    // SAFETY: The strings are NUL terminated and outlive the call.
     let mutex = unsafe { CreateMutexW(null(), FALSE, name.as_ptr()) };
+    // SAFETY: Takes no pointers.
     if mutex.is_null() || unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return;
     }
     // Tells Windows that this has started, to drop the busy pointer.
     let mut message = MSG::default();
+    // SAFETY: `message` is a local for the call to fill.
     unsafe { PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) };
 
     let mut options = Options::load();
@@ -148,35 +155,40 @@ pub fn watch() {
     }
 }
 
+/// Removes the entry that starts the watcher at sign in, if there is one.
+pub fn forget() -> std::io::Result<()> {
+    let (key, name) = (wide(RUN_KEY), wide(RUN_VALUE));
+    // SAFETY: The strings are NUL terminated and outlive the call.
+    match unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) } {
+        0 | ERROR_FILE_NOT_FOUND => Ok(()),
+        status => Err(std::io::Error::from_raw_os_error(status as i32)),
+    }
+}
+
 /// Starts or stops watching to suit the settings, now and at each sign in.
 pub fn apply(options: &Options) -> std::io::Result<()> {
     let program = std::env::current_exe()?;
     let (key, name) = (wide(RUN_KEY), wide(RUN_VALUE));
-    let status = if options.corner() == Corner::Off {
+    if options.corner() == Corner::Off {
         // A watcher that is running notices the setting and ends.
-        match unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) } {
-            ERROR_FILE_NOT_FOUND => 0,
-            status => status,
-        }
-    } else {
-        let command = wide(&format!("\"{}\" /w", program.display()));
-        unsafe {
-            RegSetKeyValueW(
-                HKEY_CURRENT_USER,
-                key.as_ptr(),
-                name.as_ptr(),
-                REG_SZ,
-                command.as_ptr().cast(),
-                size_of_val(command.as_slice()) as u32,
-            )
-        }
+        return forget();
+    }
+    let command = wide(&format!("\"{}\" /w", program.display()));
+    // SAFETY: The strings are NUL terminated, and the size is that of `command` in bytes.
+    let status = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            REG_SZ,
+            command.as_ptr().cast(),
+            size_of_val(command.as_slice()) as u32,
+        )
     };
     if status != 0 {
         return Err(std::io::Error::from_raw_os_error(status as i32));
     }
-    if options.corner() != Corner::Off {
-        std::process::Command::new(program).arg("/w").spawn()?;
-    }
+    std::process::Command::new(program).arg("/w").spawn()?;
     Ok(())
 }
 

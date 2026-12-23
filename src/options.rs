@@ -8,8 +8,8 @@ use windows_sys::Win32::System::Registry::*;
 pub const KEY: &str = r"SOFTWARE\CodeGator\TravelerScreenSaver";
 const VALUE: &str = "AppOptions";
 
-pub const SYMBOL_SIZES: std::ops::RangeInclusive<i32> = 20..=100;
-pub const SCROLL_SPEEDS: std::ops::RangeInclusive<i32> = 10..=300;
+pub const SYMBOL_SIZES: std::ops::RangeInclusive<i32> = 24..=64;
+pub const SCROLL_SPEEDS: std::ops::RangeInclusive<i32> = 30..=150;
 
 pub const HOT_SECONDS: std::ops::RangeInclusive<i32> = 1..=10;
 
@@ -89,6 +89,8 @@ impl Options {
         let (key, value) = (wide(key), wide(VALUE));
         let mut buffer = [0u16; 2048];
         let mut bytes = size_of_val(&buffer) as u32;
+        // SAFETY: The strings are NUL terminated, and `bytes` is the size of `buffer`, so the value
+        // cannot overrun it.
         let status = unsafe {
             RegGetValueW(
                 HKEY_CURRENT_USER,
@@ -111,6 +113,7 @@ impl Options {
         let json = wide(&serde_json::to_string(self)?);
         let (key, value) = (wide(KEY), wide(VALUE));
         let mut handle: HKEY = null_mut();
+        // SAFETY: The string is NUL terminated, and `handle` is a local for the call to fill.
         let mut status = unsafe {
             RegCreateKeyExW(
                 HKEY_CURRENT_USER,
@@ -125,6 +128,7 @@ impl Options {
             )
         };
         if status == 0 {
+            // SAFETY: `handle` was just opened, and the size is that of `json` in bytes.
             status = unsafe {
                 RegSetValueExW(
                     handle,
@@ -135,6 +139,7 @@ impl Options {
                     size_of_val(json.as_slice()) as u32,
                 )
             };
+            // SAFETY: `handle` is open, and is not used again.
             unsafe { RegCloseKey(handle) };
         }
         match status {
@@ -167,6 +172,6 @@ mod tests {
         let old = r#"{"FontSize":60,"GlowColor":"Orange","Speed":1000}"#;
         assert_eq!(Options::from_json(old), Options::default());
         let options = Options::from_json(r#"{"SymbolSize":0,"ScrollSpeed":9999}"#);
-        assert_eq!((options.symbol_size, options.scroll_speed), (20, 300));
+        assert_eq!((options.symbol_size, options.scroll_speed), (24, 150));
     }
 }

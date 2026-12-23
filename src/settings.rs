@@ -5,7 +5,7 @@ use crate::colors::COLORS;
 use crate::editor;
 use crate::hotspot;
 use crate::options::{CORNERS, HOT_SECONDS, Options, SCROLL_SPEEDS, SYMBOL_SIZES};
-use crate::win::{TITLE, error_box, instance, wide};
+use crate::win::{TITLE, error_box_over, instance, wide};
 use std::cell::RefCell;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::*;
@@ -42,11 +42,13 @@ thread_local! {
 
 /// Scales a 96 DPI measurement to the system DPI.
 pub(crate) fn scale(value: i32) -> i32 {
+    // SAFETY: Takes no pointers.
     value * unsafe { GetDpiForSystem() } as i32 / 96
 }
 
 pub(crate) fn make_font(points: f32, weight: u32, italic: bool) -> HFONT {
     let face = wide("Segoe UI");
+    // SAFETY: The strings are NUL terminated and outlive the call.
     unsafe {
         CreateFontW(
             -((points * GetDpiForSystem() as f32 / 72.0).round() as i32),
@@ -76,6 +78,8 @@ pub(crate) fn child(
     [x, y, width, height]: [i32; 4],
 ) -> HWND {
     let (class, text) = (wide(class), wide(text));
+    // SAFETY: The strings are NUL terminated and outlive the call. The font lasts as long as the
+    // controls that use it.
     unsafe {
         let window = CreateWindowExW(
             0,
@@ -118,6 +122,8 @@ fn trackbar(
         id,
         bounds,
     );
+    // SAFETY: A handle that is stale or null only makes the call fail. The message carries no
+    // pointer.
     unsafe {
         SendMessageW(bar, TBM_SETRANGEMIN, 0, *range.start() as LPARAM);
         SendMessageW(bar, TBM_SETRANGEMAX, 1, *range.end() as LPARAM);
@@ -138,9 +144,13 @@ fn combo(parent: HWND, id: i32, items: &[&str], selected: &str, bounds: [i32; 4]
     );
     for item in items {
         let text = wide(item);
+        // SAFETY: The pointer in lparam is to a NUL terminated string that outlives the call, which
+        // copies it.
         unsafe { SendMessageW(combo, CB_ADDSTRING, 0, text.as_ptr() as LPARAM) };
     }
     if let Some(index) = items.iter().position(|item| *item == selected) {
+        // SAFETY: A handle that is stale or null only makes the call fail. The message carries no
+        // pointer.
         unsafe { SendMessageW(combo, CB_SETCURSEL, index, 0) };
     }
     combo
@@ -149,6 +159,7 @@ fn combo(parent: HWND, id: i32, items: &[&str], selected: &str, bounds: [i32; 4]
 fn tooltip(parent: HWND, control: HWND, text: &str) {
     let class = wide("tooltips_class32");
     let mut text = wide(text);
+    // SAFETY: `info` and `text` outlive the calls, and the tooltip copies the text.
     unsafe {
         let tip = CreateWindowExW(
             WS_EX_TOPMOST,
@@ -178,14 +189,20 @@ fn tooltip(parent: HWND, control: HWND, text: &str) {
 
 fn set_text(dialog: HWND, id: i32, text: &str) {
     let text = wide(text);
+    // SAFETY: A handle that is stale or null only makes the call fail. The strings are NUL
+    // terminated and outlive the call.
     unsafe { SetDlgItemTextW(dialog, id, text.as_ptr()) };
 }
 
 fn position(dialog: HWND, id: i32) -> i32 {
+    // SAFETY: A handle that is stale or null only makes the call fail. The message carries no
+    // pointer.
     unsafe { SendDlgItemMessageW(dialog, id, TBM_GETPOS, 0, 0) as i32 }
 }
 
 fn selection(dialog: HWND, id: i32) -> usize {
+    // SAFETY: A handle that is stale or null only makes the call fail. The message carries no
+    // pointer.
     unsafe { SendDlgItemMessageW(dialog, id, CB_GETCURSEL, 0, 0) as usize }
 }
 
@@ -210,8 +227,12 @@ pub(crate) fn dialog(
     height: i32,
     procedure: WNDPROC,
 ) -> HWND {
-    let (class, title) = (wide(&format!("{CLASS}{width}")), wide(title));
+    // One class for each kind of dialog, as a class has one window procedure.
+    let kind = procedure.map_or(0, |p| p as usize);
+    let (class, title) = (wide(&format!("{CLASS}{kind:x}")), wide(title));
     let style = WS_CAPTION | WS_SYSMENU;
+    // SAFETY: `registration`, the strings and the rectangles outlive the calls that use them, and
+    // the procedure has the signature Windows expects.
     unsafe {
         let registration = WNDCLASSW {
             lpfnWndProc: procedure,
@@ -257,8 +278,28 @@ pub(crate) fn dialog(
     }
 }
 
+/// For a dialog's `WM_NCDESTROY`. A dialog destroyed by a message that another
+/// program sent leaves `run_dialog` waiting, so this gives it one to wake on.
+///
+/// # Safety
+///
+/// The arguments must be the ones Windows gave the dialog's procedure.
+pub(crate) unsafe fn dialog_gone(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    // SAFETY: The caller passes what Windows gave its window procedure.
+    unsafe {
+        PostMessageW(null_mut(), WM_NULL, 0, 0);
+        DefWindowProcW(window, message, wparam, lparam)
+    }
+}
+
 /// Handles messages until the dialog is destroyed.
 pub(crate) fn run_dialog(window: HWND) {
+    // SAFETY: `message` is a local, filled before it is used.
     unsafe {
         ShowWindow(window, SW_SHOW);
         let mut message = MSG::default();
@@ -276,6 +317,7 @@ pub fn show(options: &Options) {
         dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
         dwICC: ICC_BAR_CLASSES | ICC_LINK_CLASS | ICC_STANDARD_CLASSES,
     };
+    // SAFETY: `controls` outlives the call.
     unsafe { InitCommonControlsEx(&controls) };
     FONT.with(|font| *font.borrow_mut() = make_font(9.75, FW_NORMAL, false));
 
@@ -327,7 +369,7 @@ pub fn show(options: &Options) {
     tooltip(
         window,
         corner,
-        "Resting the mouse here starts the screen saver",
+        "Resting the mouse here starts the screen saver, without locking",
     );
 
     child(window, "STATIC", "", 0, ID_WAIT_LABEL, [12, 283, 280, 23]);
@@ -361,7 +403,8 @@ pub fn show(options: &Options) {
     run_dialog(window);
 }
 
-fn save(dialog: HWND) {
+/// Returns false when something could not be saved.
+fn save(dialog: HWND) -> bool {
     let mut options = Options {
         scroll_speed: position(dialog, ID_SPEED),
         symbol_size: position(dialog, ID_SIZE),
@@ -375,8 +418,13 @@ fn save(dialog: HWND) {
         options.hot_corner = name.to_string();
     }
     if let Err(error) = options.save().and_then(|()| hotspot::apply(&options)) {
-        error_box(&format!("Failed to save the options!\nError: {error}"));
+        error_box_over(
+            dialog,
+            &format!("Failed to save the options!\nError: {error}"),
+        );
+        return false;
     }
+    true
 }
 
 unsafe extern "system" fn settings_proc(
@@ -386,12 +434,17 @@ unsafe extern "system" fn settings_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
+        // SAFETY: These are the arguments Windows passed to the window procedure.
+        WM_NCDESTROY => return unsafe { dialog_gone(window, message, wparam, lparam) },
         WM_HSCROLL => update_labels(window),
         WM_COMMAND => match i32::from(wparam as u16) {
             ID_OK => {
-                save(window);
-                unsafe { DestroyWindow(window) };
+                if save(window) {
+                    // SAFETY: A handle that is stale or null only makes the call fail.
+                    unsafe { DestroyWindow(window) };
+                }
             }
+            // SAFETY: A handle that is stale or null only makes the call fail.
             ID_CANCEL => unsafe {
                 DestroyWindow(window);
             },
@@ -399,6 +452,7 @@ unsafe extern "system" fn settings_proc(
             ID_MESSAGES => editor::show(window),
             _ => {}
         },
+        // SAFETY: These are the arguments Windows passed to the window procedure.
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
     0

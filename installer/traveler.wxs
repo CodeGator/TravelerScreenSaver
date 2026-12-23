@@ -32,6 +32,17 @@
       </Component>
     </StandardDirectory>
 
+    <!--
+      At uninstall, but not at an upgrade, takes away the entry that starts the
+      hot corner watcher at sign in. Only for the person who uninstalls.
+    -->
+    <CustomAction Id="ForgetStartup" FileRef="ScreenSaverFile" ExeCommand="/x"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="ForgetStartup" Before="RemoveFiles"
+              Condition='(REMOVE="ALL") AND (NOT UPGRADINGPRODUCTCODE)' />
+    </InstallExecuteSequence>
+
     <Feature Id="Main" Title="TravelerScreenSaver">
       <ComponentRef Id="ScreenSaver" />
     </Feature>

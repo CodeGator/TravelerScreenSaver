@@ -4,7 +4,7 @@
 //! The contributors come from CONTRIBUTORS.md, the license from LICENSE and
 //! the list of components from build.rs, so none of it is typed in here.
 
-use crate::settings::{child, dialog, make_font, run_dialog, scale};
+use crate::settings::{child, dialog, dialog_gone, make_font, run_dialog, scale};
 use crate::win::{TITLE, wide};
 use serde::Deserialize;
 use std::cell::{Cell, RefCell};
@@ -103,16 +103,17 @@ fn credit(line: &str) -> Option<Credit<'_>> {
         Some((name, url)) => (name, Some(url)),
         None => (name, None),
     };
-    let role = match rest.strip_prefix(" (") {
-        Some(rest) => {
-            let (handle, role) = rest.split_once("): ")?;
-            // The closing bracket of the link went with the split.
-            let (handle, address) = handle.strip_prefix('[')?.split_once("](")?;
-            (shown, url) = (handle, Some(address.trim_end_matches(')')));
-            role
-        }
-        None => rest.strip_prefix(": ")?,
-    };
+    // A line may end at the name, with no word of what they did.
+    let (who, role) = rest.split_once(": ").unwrap_or((rest, ""));
+    if let Some(handle) = who.strip_prefix(" (") {
+        let (handle, address) = handle
+            .strip_prefix('[')?
+            .strip_suffix("))")?
+            .split_once("](")?;
+        (shown, url) = (handle, Some(address));
+    } else if !who.is_empty() {
+        return None;
+    }
     Some(Credit {
         shown,
         url,
@@ -148,6 +149,8 @@ struct State {
     product: HFONT,
     strong: HFONT,
     small: HFONT,
+    /// The picture control shows it, but does not own it.
+    icon: Cell<HBITMAP>,
 }
 
 thread_local! {
@@ -159,11 +162,15 @@ fn state() -> Option<Rc<State>> {
 }
 
 fn set_font(control: HWND, font: HFONT) {
+    // SAFETY: A handle that is stale or null only makes the call fail. The message carries no
+    // pointer.
     unsafe { SendMessageW(control, WM_SETFONT, font as WPARAM, 1) };
 }
 
 fn set_window_text(control: HWND, text: &str) {
     let text = wide(text);
+    // SAFETY: A handle that is stale or null only makes the call fail. The strings are NUL
+    // terminated and outlive the call.
     unsafe { SetWindowTextW(control, text.as_ptr()) };
 }
 
@@ -186,6 +193,8 @@ fn text_box(parent: HWND, id: i32, text: &str, bounds: [i32; 4]) -> HWND {
 fn text_width(control: HWND, text: &str) -> i32 {
     let text: Vec<u16> = text.encode_utf16().collect();
     let mut size = SIZE::default();
+    // SAFETY: The device context is released before returning, the font put back first, and the
+    // pointers are to locals with the length given.
     unsafe {
         let context = GetDC(control);
         let font = SendMessageW(control, WM_GETFONT, 0, 0) as HGDIOBJ;
@@ -217,6 +226,7 @@ fn icon(size: i32) -> Option<HBITMAP> {
         return None;
     }
     let (width, height) = (frame.width as usize, frame.height as usize);
+    // SAFETY: Takes no pointers.
     let back = unsafe { GetSysColor(COLOR_BTNFACE) };
     let back = [back & 0xFF, (back >> 8) & 0xFF, (back >> 16) & 0xFF];
 
@@ -235,6 +245,7 @@ fn icon(size: i32) -> Option<HBITMAP> {
     };
     let mut bits = null_mut();
     let bitmap =
+        // SAFETY: `info` outlives the call, and `bits` receives the address of the new section.
         unsafe { CreateDIBSection(null_mut(), &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0) };
     if bitmap.is_null() {
         return None;
@@ -276,6 +287,8 @@ fn application_page(window: HWND, state: &State, add: &impl Fn(usize, HWND)) {
         [(WIDTH - 84) / 2, 62, 84, 84],
     );
     if let Some(bitmap) = icon(scale(84)) {
+        state.icon.set(bitmap);
+        // SAFETY: The bitmap was just made and lasts until after the dialog is destroyed.
         unsafe {
             SendMessageW(
                 picture,
@@ -323,6 +336,7 @@ fn application_page(window: HWND, state: &State, add: &impl Fn(usize, HWND)) {
     // A link control cannot center its text, so center the control.
     let width = text_width(link, &shown) + scale(2);
     let left = (scale(WIDTH) - width) / 2;
+    // SAFETY: A handle that is stale or null only makes the call fail.
     unsafe { MoveWindow(link, left, scale(236), width, scale(22), TRUE) };
     add(0, link);
 
@@ -422,6 +436,8 @@ fn open_source_page(window: HWND, state: &State, add: &impl Fn(usize, HWND)) {
         [12, 70, 516, 24],
     );
     let cue = wide("Find a component");
+    // SAFETY: The pointer in lparam is to a NUL terminated string that outlives the call, which
+    // copies it.
     unsafe { SendMessageW(filter, EM_SETCUEBANNER, 1, cue.as_ptr() as LPARAM) };
     add(3, filter);
     let style = WS_BORDER | WS_VSCROLL | WS_TABSTOP | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32;
@@ -478,6 +494,8 @@ fn open_source_page(window: HWND, state: &State, add: &impl Fn(usize, HWND)) {
 /// Shows the component chosen in the list.
 fn show_component(window: HWND) {
     let Some(state) = state() else { return };
+    // SAFETY: A handle that is stale or null only makes the call fail. The message carries no
+    // pointer.
     let chosen = unsafe { SendDlgItemMessageW(window, ID_LIST, LB_GETCURSEL, 0, 0) };
     let component = state
         .shown
@@ -485,6 +503,7 @@ fn show_component(window: HWND) {
         .get(chosen as usize)
         .and_then(|&i| state.data.components.get(i));
     let text = |id: i32, value: &str| {
+        // SAFETY: A handle that is stale or null only makes the call fail.
         set_window_text(unsafe { GetDlgItem(window, id) }, value);
     };
     let Some(c) = component else {
@@ -518,6 +537,7 @@ fn fill_list(window: HWND) {
     let Some(state) = state() else { return };
     let mut typed = [0u16; 128];
     let length =
+        // SAFETY: The buffer is a local, and its true length is given.
         unsafe { GetDlgItemTextW(window, ID_FILTER, typed.as_mut_ptr(), typed.len() as i32) };
     let needle = String::from_utf16_lossy(&typed[..length as usize])
         .trim()
@@ -528,15 +548,21 @@ fn fill_list(window: HWND) {
             c.name.to_lowercase().contains(&needle) || c.license.to_lowercase().contains(&needle)
         })
         .collect();
+    // SAFETY: A handle that is stale or null only makes the call fail. The message carries no
+    // pointer.
     unsafe { SendDlgItemMessageW(window, ID_LIST, LB_RESETCONTENT, 0, 0) };
     for &i in &shown {
         let c = &state.data.components[i];
         let label = wide(&format!("{}  {}", c.name, c.version));
+        // SAFETY: The pointer in lparam is to a NUL terminated string that outlives the call, which
+        // copies it.
         unsafe {
             SendDlgItemMessageW(window, ID_LIST, LB_ADDSTRING, 0, label.as_ptr() as LPARAM);
         }
     }
     *state.shown.borrow_mut() = shown;
+    // SAFETY: A handle that is stale or null only makes the call fail. The message carries no
+    // pointer.
     unsafe { SendDlgItemMessageW(window, ID_LIST, LB_SETCURSEL, 0, 0) };
     show_component(window);
 }
@@ -545,9 +571,12 @@ fn show_tab(window: HWND, tab: usize) {
     let Some(state) = state() else { return };
     state.tab.set(tab);
     for &(page, control) in state.pages.borrow().iter() {
+        // SAFETY: A handle that is stale or null only makes the call fail.
         unsafe { ShowWindow(control, if page == tab { SW_SHOW } else { SW_HIDE }) };
     }
     for i in 0..TABS.len() {
+        // SAFETY: A handle that is stale or null only makes the call fail. No rectangle means all
+        // of the window.
         unsafe { InvalidateRect(GetDlgItem(window, ID_TAB + i as i32), null(), TRUE) };
     }
 }
@@ -560,6 +589,8 @@ fn draw_tab(item: &DRAWITEMSTRUCT) {
     let chosen = state.tab.get() == tab;
     let mut area = item.rcItem;
     let text = wide(label);
+    // SAFETY: The device context and rectangle come with the draw message; `text` and `line` are
+    // locals, and the brush made here is deleted here.
     unsafe {
         FillRect(item.hDC, &area, GetSysColorBrush(COLOR_BTNFACE));
         SetBkMode(item.hDC, TRANSPARENT as i32);
@@ -601,10 +632,12 @@ pub fn show(owner: HWND) {
         product: make_font(28.0, FW_BOLD, false),
         strong: make_font(10.5, FW_SEMIBOLD, false),
         small: make_font(8.25, FW_NORMAL, true),
+        icon: Cell::new(null_mut()),
     });
     STATE.with(|state| *state.borrow_mut() = Some(shared.clone()));
 
     // Act as a modal dialog.
+    // SAFETY: A handle that is stale or null only makes the call fail.
     unsafe { EnableWindow(owner, FALSE) };
     let title = format!("About {TITLE}");
     let window = dialog(&title, owner, WIDTH, HEIGHT, Some(about_proc));
@@ -643,14 +676,17 @@ pub fn show(owner: HWND) {
     run_dialog(window);
 
     STATE.with(|state| *state.borrow_mut() = None);
+    // SAFETY: The dialog is gone, so nothing still uses these; deleting a null handle does nothing.
     unsafe {
-        for font in [shared.heading, shared.product, shared.strong, shared.small] {
-            DeleteObject(font);
+        let fonts = [shared.heading, shared.product, shared.strong, shared.small];
+        for object in fonts.into_iter().chain([shared.icon.get()]) {
+            DeleteObject(object);
         }
     }
 }
 
 fn close(window: HWND) {
+    // SAFETY: A handle that is stale or null only makes the call fail.
     unsafe {
         // Re-enable the owner first so that it gets the focus back.
         let owner = GetWindow(window, GW_OWNER);
@@ -668,6 +704,8 @@ unsafe extern "system" fn about_proc(
     let id = i32::from(wparam as u16);
     let code = (wparam >> 16) as u32;
     match message {
+        // SAFETY: These are the arguments Windows passed to the window procedure.
+        WM_NCDESTROY => return unsafe { dialog_gone(window, message, wparam, lparam) },
         WM_CLOSE => close(window),
         WM_COMMAND if id == IDOK || id == IDCANCEL => close(window),
         WM_COMMAND if (ID_TAB..ID_TAB + TABS.len() as i32).contains(&id) => {
@@ -676,9 +714,13 @@ unsafe extern "system" fn about_proc(
         WM_COMMAND if id == ID_FILTER && code == EN_CHANGE => fill_list(window),
         WM_COMMAND if id == ID_LIST && code == LBN_SELCHANGE => show_component(window),
         WM_DRAWITEM => {
+            // SAFETY: WM_DRAWITEM carries a pointer to a DRAWITEMSTRUCT that lasts while the
+            // message is handled.
             draw_tab(unsafe { &*(lparam as *const DRAWITEMSTRUCT) });
             return 1;
         }
+        // SAFETY: WM_CTLCOLORSTATIC carries a device context and a control, and the calls take no
+        // other pointers.
         WM_CTLCOLORSTATIC => unsafe {
             let (context, control) = (wparam as HDC, lparam as HWND);
             let id = GetDlgCtrlID(control);
@@ -698,6 +740,9 @@ unsafe extern "system" fn about_proc(
             );
             return GetSysColorBrush(COLOR_BTNFACE) as LRESULT;
         },
+        // SAFETY: WM_NOTIFY carries a pointer to an NMHDR that lasts while the message is handled.
+        // NM_CLICK and NM_RETURN come only from the links here, which send an NMLINK, and its
+        // address is NUL terminated.
         WM_NOTIFY => unsafe {
             let header = &*(lparam as *const NMHDR);
             if header.code == NM_CLICK || header.code == NM_RETURN {
@@ -707,6 +752,7 @@ unsafe extern "system" fn about_proc(
                 ShellExecuteW(window, verb.as_ptr(), url.as_ptr(), null(), null(), SW_SHOW);
             }
         },
+        // SAFETY: These are the arguments Windows passed to the window procedure.
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
     0
@@ -727,7 +773,7 @@ mod tests {
             Credit {
                 shown: "@martycook",
                 url: Some("https://github.com/martycook"),
-                role: "Creator and developer",
+                role: "",
             }
         );
     }

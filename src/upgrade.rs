@@ -29,6 +29,7 @@ fn settings() {
         // A watcher from 0.2.0 that is still running reads this, and ends
         // when it is gone.
         let key = wide(OLD_KEY);
+        // SAFETY: The strings are NUL terminated and outlive the call.
         unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, key.as_ptr()) };
     }
 }
@@ -37,6 +38,8 @@ fn settings() {
 /// upgrade removed.
 fn startup_entry() {
     let (key, name) = (wide(hotspot::RUN_KEY), wide(OLD_NAME));
+    // SAFETY: The strings are NUL terminated and outlive the call. No pointer to receive data is
+    // given, so none is written.
     let found = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -49,6 +52,7 @@ fn startup_entry() {
         )
     } == 0;
     if found && hotspot::apply(&Options::load()).is_ok() {
+        // SAFETY: The strings are NUL terminated and outlive the call.
         unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) };
     }
 }
