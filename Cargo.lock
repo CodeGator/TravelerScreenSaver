@@ -3,6 +3,22 @@
 version = 4
 
 [[package]]
+name = "TravelerScreenSaver"
+version = "0.3.0"
+dependencies = [
+ "bytemuck",
+ "flate2",
+ "fontdue",
+ "png",
+ "pollster",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "wgpu",
+ "windows-sys",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -84,22 +100,6 @@ name = "cfg_aliases"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
-
-[[package]]
-name = "cg_traveler"
-version = "0.3.0"
-dependencies = [
- "bytemuck",
- "flate2",
- "fontdue",
- "png",
- "pollster",
- "raw-window-handle",
- "serde",
- "serde_json",
- "wgpu",
- "windows-sys",
-]
 
 [[package]]
 name = "codespan-reporting"

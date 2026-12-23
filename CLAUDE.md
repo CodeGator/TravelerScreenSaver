@@ -1,4 +1,4 @@
-# CG_Traveler: instructions for Claude
+# TravelerScreenSaver: instructions for Claude
 
 ## Always
 
@@ -26,7 +26,7 @@ published and the next branch exists.
    `git push origin main:release`. `main` is kept linear. The second push starts the **Release**
    workflow.
 3. **Wait for both workflows** (`gh run list`, `gh run watch <id>`): **Release**, which drafts
-   `CG_Traveler v<version>`, and **Check** on `main`.
+   `TravelerScreenSaver v<version>`, and **Check** on `main`.
 4. **Check the draft's assets and checksums** (the installer, the portable zip and
    `SHA256SUMS.txt`): download them into a new, empty folder under `target/` and run
    `sha256sum -c SHA256SUMS.txt` there. Don't run what was downloaded.

@@ -5,7 +5,7 @@ use windows_sys::Win32::Foundation::HINSTANCE;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-pub const TITLE: &str = concat!("CG_Traveler ", env!("CARGO_PKG_VERSION"));
+pub const TITLE: &str = concat!("TravelerScreenSaver ", env!("CARGO_PKG_VERSION"));
 
 /// Converts to the NUL terminated UTF-16 that Windows expects.
 pub fn wide(text: &str) -> Vec<u16> {

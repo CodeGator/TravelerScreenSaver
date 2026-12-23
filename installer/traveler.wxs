@@ -12,27 +12,27 @@
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
-  <Package Name="CG_Traveler Screen Saver"
+  <Package Name="TravelerScreenSaver"
            Manufacturer="$(var.Manufacturer)"
            Version="$(var.Version)"
            UpgradeCode="46F270E0-4201-4137-B394-9DBFAB2BCCF7"
            Scope="perMachine"
            Compressed="yes">
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of CG_Traveler is already installed." />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of TravelerScreenSaver is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <ui:WixUI Id="WixUI_Minimal" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.License)" />
 
     <StandardDirectory Id="System64Folder">
-      <Component Id="ScreenSaver" Guid="0C42DFE1-7DBD-434B-A585-BD923BC811EE">
-        <File Id="ScreenSaverFile" Source="$(var.Screensaver)" Name="CG_Traveler.scr"
+      <Component Id="ScreenSaver" Guid="F98CFFB1-4E33-429B-9F87-0C8679400607">
+        <File Id="ScreenSaverFile" Source="$(var.Screensaver)" Name="TravelerScreenSaver.scr"
               KeyPath="yes" />
       </Component>
     </StandardDirectory>
 
-    <Feature Id="Main" Title="CG_Traveler">
+    <Feature Id="Main" Title="TravelerScreenSaver">
       <ComponentRef Id="ScreenSaver" />
     </Feature>
   </Package>

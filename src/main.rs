@@ -8,6 +8,7 @@ mod backchannel;
 mod capture;
 mod colors;
 mod dissolve;
+mod editor;
 mod glitch;
 mod gpu;
 mod hotspot;

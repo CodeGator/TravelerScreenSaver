@@ -21,7 +21,7 @@ use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadI
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-const CLASS: &str = "CG_Traveler";
+const CLASS: &str = "TravelerScreenSaver";
 /// Mouse movement, in pixels, that is taken to be on purpose.
 const NUDGE: i32 = 8;
 

@@ -1,4 +1,4 @@
-# Checks CG_Traveler, then builds its installer and portable zip (Windows x64, not code-signed). On the
+# Checks TravelerScreenSaver, then builds its installer and portable zip (Windows x64, not code-signed). On the
 # release branch it also drafts the GitHub release; publishing it is done by hand (CLAUDE.md).
 name: Release
 
@@ -50,8 +50,8 @@ jobs:
         shell: pwsh
         run: |
           $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
-          $version = ($metadata.packages | Where-Object { $_.name -eq 'cg_traveler' }).version
-          if (-not $version) { throw "cargo metadata gave no version for cg_traveler." }
+          $version = ($metadata.packages | Where-Object { $_.name -eq 'TravelerScreenSaver' }).version
+          if (-not $version) { throw "cargo metadata gave no version for TravelerScreenSaver." }
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Check formatting
@@ -79,17 +79,17 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          $name = "CG_Traveler-$env:VERSION-x64"
+          $name = "TravelerScreenSaver-$env:VERSION-x64"
           $output = (New-Item -ItemType Directory -Force dist/release).FullName
 
           # An MSI version is numbers only, so the build script's file name has no "-rc.1" or
           # the like. The release file's name has it.
-          $built = "target/installer/CG_Traveler-$($env:VERSION -replace '[-+].*$')-x64.msi"
+          $built = "target/installer/TravelerScreenSaver-$($env:VERSION -replace '[-+].*$')-x64.msi"
           $msi = Join-Path $output "$name.msi"
           Copy-Item -LiteralPath $built -Destination $msi
 
           $zip = Join-Path $output "$name-portable.zip"
-          Compress-Archive -LiteralPath target/installer/CG_Traveler.scr, LICENSE -DestinationPath $zip -Force
+          Compress-Archive -LiteralPath target/installer/TravelerScreenSaver.scr, LICENSE -DestinationPath $zip -Force
 
           # sha256sum's format: lower-case hash, two spaces, bare name, LF.
           $sums = foreach ($file in $msi, $zip) {
@@ -99,7 +99,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cg-traveler-${{ steps.version.outputs.version }}-windows-x64
+          name: TravelerScreenSaver-${{ steps.version.outputs.version }}-windows-x64
           path: dist/release/
           if-no-files-found: error
 
@@ -114,7 +114,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cg-traveler-${{ needs.build.outputs.version }}-windows-x64
+          name: TravelerScreenSaver-${{ needs.build.outputs.version }}-windows-x64
           path: dist
 
       - name: Create or update the draft release
@@ -126,7 +126,7 @@ jobs:
         run: |
           sha256sum --check --strict SHA256SUMS.txt
           tag="v$VERSION"
-          title="CG_Traveler $tag"
+          title="TravelerScreenSaver $tag"
           prerelease=false
           if [[ $VERSION == *-* ]]; then prerelease=true; fi
           files=(*.msi *.zip SHA256SUMS.txt)

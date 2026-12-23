@@ -16,7 +16,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const RUN_VALUE: &str = "CG_Traveler";
+const RUN_VALUE: &str = "TravelerScreenSaver";
 /// How close to the corner counts, in pixels.
 const REACH: i32 = 10;
 const POLL: Duration = Duration::from_millis(200);
@@ -115,7 +115,7 @@ fn waiting_in(corner: Corner) -> bool {
 
 /// Watches the mouse until the corner is turned off.
 pub fn watch() {
-    let name = wide(r"Local\CG_Traveler_HotCorner");
+    let name = wide(r"Local\TravelerScreenSaver_HotCorner");
     // Held until the process ends, so that only one watches.
     let mutex = unsafe { CreateMutexW(null(), FALSE, name.as_ptr()) };
     if mutex.is_null() || unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {

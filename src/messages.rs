@@ -110,7 +110,10 @@ fn delivered(text: &Text, roll: u64) -> Text {
     text.words = filled(&text.words, roll);
     if text.level != Level::Critical && unit(roll) < SIGNED {
         let sign_off = SIGN_OFFS[(roll >> 32) as usize % SIGN_OFFS.len()];
-        text.words = format!("{}|{sign_off}", text.words);
+        let signed = format!("{}|{sign_off}", text.words);
+        if lines(&signed).len() <= LINES {
+            text.words = signed;
+        }
     }
     text
 }
@@ -145,21 +148,84 @@ pub fn parse(file: &str) -> Vec<Text> {
         .collect()
 }
 
-/// The built in messages, plus any the user has written in
-/// `%APPDATA%\CodeGator\CG_Traveler\messages.txt`.
+/// The messages that come with the screen saver.
+pub fn built_in() -> Vec<Text> {
+    parse(BUILT_IN)
+}
+
+/// Where the user's own list is kept.
+fn own_file() -> Option<std::path::PathBuf> {
+    let folder = std::env::var_os("APPDATA")?;
+    Some(std::path::Path::new(&folder).join(r"CodeGator\TravelerScreenSaver\messages.txt"))
+}
+
+/// The user's list, or the built in messages if they have not made one.
 pub fn load() -> Vec<Text> {
-    let mut texts = parse(BUILT_IN);
-    if let Some(folder) = std::env::var_os("APPDATA") {
-        let file = std::path::Path::new(&folder).join(r"CodeGator\CG_Traveler\messages.txt");
-        if let Ok(bytes) = std::fs::read(file) {
-            texts.extend(parse(&String::from_utf8_lossy(&bytes)));
+    own_file()
+        .and_then(|file| std::fs::read(file).ok())
+        .map_or_else(built_in, |bytes| parse(&String::from_utf8_lossy(&bytes)))
+}
+
+/// Writes messages in the form that `parse` reads, leaving out empty ones.
+fn written(texts: &[Text]) -> String {
+    let mut file = String::from("# Messages for TravelerScreenSaver.\n");
+    for text in texts {
+        // These would be taken as marks.
+        let words = text
+            .words
+            .trim_matches(|c: char| c.is_whitespace() || c == '|')
+            .trim_start_matches(['!', '#', ' ']);
+        if words.is_empty() {
+            continue;
         }
+        file.push_str(match text.level {
+            Level::Message => "",
+            Level::Alert => "!",
+            Level::Critical => "!!",
+        });
+        file.push_str(words);
+        file.push('\n');
     }
-    texts
+    file
+}
+
+/// Keeps the user's list. A list that matches the built in one is not kept, so
+/// that new built in messages still arrive with later versions.
+pub fn save(texts: &[Text]) -> std::io::Result<()> {
+    let file = own_file().ok_or(std::io::ErrorKind::NotFound)?;
+    if parse(&written(texts)) == built_in() {
+        return match std::fs::remove_file(file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        };
+    }
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::write(file, written(texts))
+}
+
+/// Whether all of a message can be shown, whatever numbers it is given.
+pub fn fits(words: &str) -> bool {
+    lines(&filled(words, 0)).len() <= LINES
+}
+
+/// Whether every character of a message can be drawn.
+pub fn drawable(words: &str) -> bool {
+    words
+        .chars()
+        .all(|c| c.is_whitespace() || c.is_ascii_graphic() || c == '°')
 }
 
 /// Breaks a message into capitals, in lines no longer than `LINE`.
 pub fn wrap(words: &str) -> Vec<String> {
+    let mut lines = lines(words);
+    lines.truncate(LINES);
+    lines
+}
+
+/// Every line of a message, however many there are.
+fn lines(words: &str) -> Vec<String> {
     let mut lines = Vec::new();
     for part in words.split('|') {
         let mut line = String::new();
@@ -188,7 +254,6 @@ pub fn wrap(words: &str) -> Vec<String> {
         }
         lines.push(line);
     }
-    lines.truncate(LINES);
     lines
 }
 
@@ -461,6 +526,35 @@ mod tests {
         };
         assert!((400..600).contains(&signed("hello")));
         assert_eq!(signed("!!run"), 0);
+    }
+
+    #[test]
+    fn a_saved_list_reads_back() {
+        assert_eq!(parse(&written(&built_in())), built_in());
+        let text = |level, words: &str| Text {
+            level,
+            words: words.to_string(),
+        };
+        let typed = [
+            text(Level::Message, "#1 priority|stand by|"),
+            text(Level::Alert, "Run"),
+            text(Level::Message, "  "),
+        ];
+        assert_eq!(
+            parse(&written(&typed)),
+            [
+                text(Level::Message, "1 priority|stand by"),
+                text(Level::Alert, "Run")
+            ]
+        );
+    }
+
+    #[test]
+    fn knows_what_cannot_be_shown() {
+        assert!(fits("one|two|three|four|five|six"));
+        assert!(!fits("one|two|three|four|five|six|seven"));
+        assert!(drawable("Lat 47° {LAT}"));
+        assert!(!drawable("caf\u{e9}"));
     }
 
     #[test]

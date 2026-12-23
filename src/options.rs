@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::System::Registry::*;
 
-const KEY: &str = r"SOFTWARE\CodeGator\CG_Traveler";
+const KEY: &str = r"SOFTWARE\CodeGator\TravelerScreenSaver";
 const VALUE: &str = "AppOptions";
 
 pub const SYMBOL_SIZES: std::ops::RangeInclusive<i32> = 20..=100;

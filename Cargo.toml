@@ -1,5 +1,5 @@
 [package]
-name = "cg_traveler"
+name = "TravelerScreenSaver"
 version = "0.3.0"
 edition = "2024"
 description = "A Travelers-inspired screen saver for Windows."

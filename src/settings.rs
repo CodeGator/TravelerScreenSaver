@@ -2,6 +2,7 @@
 
 use crate::about;
 use crate::colors::COLORS;
+use crate::editor;
 use crate::hotspot;
 use crate::options::{CORNERS, HOT_SECONDS, Options, SCROLL_SPEEDS, SYMBOL_SIZES};
 use crate::win::{TITLE, error_box, instance, wide};
@@ -13,7 +14,7 @@ use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-const CLASS: &str = "CG_Traveler_Dialog";
+const CLASS: &str = "TravelerScreenSaver_Dialog";
 
 const ID_OK: i32 = IDOK;
 const ID_CANCEL: i32 = IDCANCEL;
@@ -26,6 +27,7 @@ const ID_COLOR: i32 = 106;
 const ID_CORNER: i32 = 107;
 const ID_WAIT: i32 = 108;
 const ID_WAIT_LABEL: i32 = 109;
+const ID_MESSAGES: i32 = 110;
 
 // Trackbar messages, which windows-sys does not define.
 const TBM_GETPOS: u32 = WM_USER;
@@ -278,7 +280,7 @@ pub fn show(options: &Options) {
     FONT.with(|font| *font.borrow_mut() = make_font(9.75, FW_NORMAL, false));
 
     let title = format!("{TITLE} Settings");
-    let window = dialog(&title, null_mut(), 304, 410, Some(settings_proc));
+    let window = dialog(&title, null_mut(), 304, 446, Some(settings_proc));
 
     child(window, "STATIC", "", 0, ID_SPEED_LABEL, [12, 9, 280, 23]);
     let speed = trackbar(
@@ -343,15 +345,17 @@ pub fn show(options: &Options) {
         "How long should the mouse rest in the corner?",
     );
 
-    button(window, "About", 0, ID_ABOUT, [12, 368, 82, 28]);
+    button(window, "Messages...", 0, ID_MESSAGES, [12, 362, 110, 28]);
+
+    button(window, "About", 0, ID_ABOUT, [12, 404, 82, 28]);
     button(
         window,
         "OK",
         BS_DEFPUSHBUTTON as u32,
         ID_OK,
-        [122, 368, 82, 28],
+        [122, 404, 82, 28],
     );
-    button(window, "Cancel", 0, ID_CANCEL, [210, 368, 82, 28]);
+    button(window, "Cancel", 0, ID_CANCEL, [210, 404, 82, 28]);
 
     update_labels(window);
     run_dialog(window);
@@ -392,6 +396,7 @@ unsafe extern "system" fn settings_proc(
                 DestroyWindow(window);
             },
             ID_ABOUT => about::show(window),
+            ID_MESSAGES => editor::show(window),
             _ => {}
         },
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },

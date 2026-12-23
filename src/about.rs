@@ -17,7 +17,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-const NAME: &str = "CG_Traveler";
+const NAME: &str = "TravelerScreenSaver";
 const REPOSITORY: &str = "github.com/CodeGator/TravelerScreenSaver";
 const TAGLINE: &str = "A Travelers-inspired screen saver for Windows.";
 const COPYRIGHT: &str = "\u{a9} 2005-2026 by CodeGator.";

@@ -1,22 +1,30 @@
-# CG_Traveler
+# TravelerScreenSaver
 
 A screen saver for Windows inspired by the TV show *Travelers*, written in Rust.
+
+- Your desktop tears away into layers of symbols streaming from left to right,
+  with a faint back channel running the other way.
+- Now and then the future sends a message. Its letters are pulled from symbols
+  in the stream, translated and set into place. Alerts are brighter, and the
+  critical ones are red.
+- Moving the mouse or pressing a key cuts the connection.
+- It can also start when the mouse rests in a corner of the screen.
 
 ## Install
 
 Download the `.msi` from the
 [latest release](https://github.com/CodeGator/TravelerScreenSaver/releases/latest) and run it,
-then choose **CG_Traveler** in Windows' screen saver settings. The installer is not code-signed,
-so Windows may warn before running it.
+then choose **TravelerScreenSaver** in Windows' screen saver settings. The
+installer is not code-signed, so Windows may warn before running it.
 
 ## Build
 
 ```powershell
 cargo build --release
-Copy-Item target\release\cg_traveler.exe target\release\CG_Traveler.scr
+Copy-Item target\release\TravelerScreenSaver.exe target\release\TravelerScreenSaver.scr
 ```
 
-Copy `CG_Traveler.scr` somewhere permanent, then right click it and choose
+Copy `TravelerScreenSaver.scr` somewhere permanent, then right click it and choose
 **Install**. Windows runs the file from where it is.
 
 ## Switches
@@ -36,6 +44,7 @@ Copy `CG_Traveler.scr` somewhere permanent, then right click it and choose
 | `src/glitch.rs` | Startup interference and the collapse on exit |
 | `src/about.rs` | The About window |
 | `src/messages.rs` | Messages from the future: text, timing and translation |
+| `src/editor.rs` | The Messages window |
 | `src/hotspot.rs` | The hot corner watcher |
 | `src/dissolve.rs` | The opening tear across the desktop |
 | `src/gpu.rs`, `src/shader.wgsl` | Drawing |
@@ -49,8 +58,11 @@ Copy `CG_Traveler.scr` somewhere permanent, then right click it and choose
 ## Messages
 
 A message arrives 45 to 90 seconds after the screen saver starts, and then
-every 2 to 5 minutes. To add your own, put one per line in
-`%APPDATA%\CodeGator\CG_Traveler\messages.txt`:
+every 2 to 5 minutes. Choose **Messages...** in Settings to add, edit and delete
+them, or to restore the built-in ones.
+
+Your list is kept in `%APPDATA%\CodeGator\TravelerScreenSaver\messages.txt`,
+one message per line:
 
 ```
 # A comment
