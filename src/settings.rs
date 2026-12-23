@@ -1,22 +1,18 @@
 //! The settings and About dialogs, laid out like the C# forms.
 
 use crate::colors::COLORS;
-use crate::options::{Options, SCROLL_SPEEDS, SYMBOL_SIZES};
+use crate::hotspot;
+use crate::options::{CORNERS, HOT_SECONDS, Options, SCROLL_SPEEDS, SYMBOL_SIZES};
 use crate::win::{TITLE, error_box, instance, wide};
 use std::cell::RefCell;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::Graphics::GdiPlus::*;
 use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
-use windows_sys::Win32::UI::Shell::{SHCreateMemStream, ShellExecuteW};
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
-
-static OK_ICON: &[u8] = include_bytes!("../assets/ni0016-24.png");
-static CANCEL_ICON: &[u8] = include_bytes!("../assets/ni0067-24.png");
-static ABOUT_ICON: &[u8] = include_bytes!("../assets/nd0067-24.png");
 
 const CLASS: &str = "CG_Traveler_Dialog";
 
@@ -28,6 +24,9 @@ const ID_SPEED_LABEL: i32 = 102;
 const ID_SIZE: i32 = 103;
 const ID_SIZE_LABEL: i32 = 104;
 const ID_COLOR: i32 = 106;
+const ID_CORNER: i32 = 107;
+const ID_WAIT: i32 = 108;
+const ID_WAIT_LABEL: i32 = 109;
 
 // Trackbar messages, which windows-sys does not define.
 const TBM_GETPOS: u32 = WM_USER;
@@ -97,17 +96,9 @@ fn child(
     }
 }
 
-fn button(parent: HWND, text: &str, icon: &[u8], style: u32, id: i32, bounds: [i32; 4]) {
-    let button = child(parent, "BUTTON", text, WS_TABSTOP | style, id, bounds);
-    let mut bitmap = null_mut();
-    let mut handle: HICON = null_mut();
-    unsafe {
-        let stream = SHCreateMemStream(icon.as_ptr(), icon.len() as u32);
-        if !stream.is_null() && GdipCreateBitmapFromStream(stream, &mut bitmap) == 0 {
-            GdipCreateHICONFromBitmap(bitmap, &mut handle);
-            SendMessageW(button, BM_SETIMAGE, IMAGE_ICON as WPARAM, handle as LPARAM);
-        }
-    }
+/// A standard Windows push button.
+fn button(parent: HWND, text: &str, style: u32, id: i32, bounds: [i32; 4]) {
+    child(parent, "BUTTON", text, WS_TABSTOP | style, id, bounds);
 }
 
 fn trackbar(
@@ -202,6 +193,12 @@ fn update_labels(dialog: HWND) {
     set_text(dialog, ID_SPEED_LABEL, &format!("Scroll Speed: {speed}"));
     let size = position(dialog, ID_SIZE);
     set_text(dialog, ID_SIZE_LABEL, &format!("Symbol Size: {size}"));
+    let wait = position(dialog, ID_WAIT);
+    set_text(
+        dialog,
+        ID_WAIT_LABEL,
+        &format!("Corner Wait: {wait} seconds"),
+    );
 }
 
 /// Creates a fixed size dialog, centered over its owner or the screen.
@@ -268,16 +265,6 @@ fn run_dialog(window: HWND) {
 }
 
 pub fn show(options: &Options) {
-    // The button icons are PNG files, which GDI+ can read.
-    let input = GdiplusStartupInput {
-        GdiplusVersion: 1,
-        DebugEventCallback: 0,
-        SuppressBackgroundThread: 0,
-        SuppressExternalCodecs: 0,
-    };
-    let mut token = 0;
-    unsafe { GdiplusStartup(&mut token, &input, null_mut()) };
-
     let controls = INITCOMMONCONTROLSEX {
         dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
         dwICC: ICC_BAR_CLASSES | ICC_LINK_CLASS | ICC_STANDARD_CLASSES,
@@ -286,7 +273,7 @@ pub fn show(options: &Options) {
     FONT.with(|font| *font.borrow_mut() = make_font(9.75, FW_NORMAL, false));
 
     let title = format!("{TITLE} Settings");
-    let window = dialog(&title, null_mut(), 304, 274, Some(settings_proc));
+    let window = dialog(&title, null_mut(), 304, 410, Some(settings_proc));
 
     child(window, "STATIC", "", 0, ID_SPEED_LABEL, [12, 9, 280, 23]);
     let speed = trackbar(
@@ -321,23 +308,45 @@ pub fn show(options: &Options) {
     );
     tooltip(window, color, "What color should we paint with?");
 
+    child(window, "STATIC", "Hot Corner:", 0, -1, [12, 219, 280, 23]);
+    let corners: Vec<&str> = CORNERS.iter().map(|&(name, _)| name).collect();
+    let corner = combo(
+        window,
+        ID_CORNER,
+        &corners,
+        &options.hot_corner,
+        [14, 245, 278, 200],
+    );
+    tooltip(
+        window,
+        corner,
+        "Resting the mouse here starts the screen saver",
+    );
+
+    child(window, "STATIC", "", 0, ID_WAIT_LABEL, [12, 283, 280, 23]);
+    let wait = trackbar(
+        window,
+        ID_WAIT,
+        HOT_SECONDS,
+        1,
+        options.hot_seconds,
+        [12, 307, 280, 45],
+    );
+    tooltip(
+        window,
+        wait,
+        "How long should the mouse rest in the corner?",
+    );
+
+    button(window, "About", 0, ID_ABOUT, [12, 368, 82, 28]);
     button(
         window,
-        "Ok",
-        OK_ICON,
+        "OK",
         BS_DEFPUSHBUTTON as u32,
         ID_OK,
-        [12, 223, 91, 38],
+        [122, 368, 82, 28],
     );
-    button(window, "About", ABOUT_ICON, 0, ID_ABOUT, [109, 223, 93, 38]);
-    button(
-        window,
-        "Cancel",
-        CANCEL_ICON,
-        0,
-        ID_CANCEL,
-        [208, 224, 84, 37],
-    );
+    button(window, "Cancel", 0, ID_CANCEL, [210, 368, 82, 28]);
 
     update_labels(window);
     run_dialog(window);
@@ -347,12 +356,16 @@ fn save(dialog: HWND) {
     let mut options = Options {
         scroll_speed: position(dialog, ID_SPEED),
         symbol_size: position(dialog, ID_SIZE),
+        hot_seconds: position(dialog, ID_WAIT),
         ..Options::load()
     };
     if let Some(&(name, _)) = COLORS.get(selection(dialog, ID_COLOR)) {
         options.glow_color = name.to_string();
     }
-    if let Err(error) = options.save() {
+    if let Some(&(name, _)) = CORNERS.get(selection(dialog, ID_CORNER)) {
+        options.hot_corner = name.to_string();
+    }
+    if let Err(error) = options.save().and_then(|()| hotspot::apply(&options)) {
         error_box(&format!("Failed to save the options!\nError: {error}"));
     }
 }
@@ -400,7 +413,7 @@ fn link(parent: HWND, url: &str, bounds: [i32; 4]) {
 fn about(owner: HWND) {
     // Act as a modal dialog.
     unsafe { EnableWindow(owner, FALSE) };
-    let window = dialog(&format!("About {TITLE}"), owner, 522, 317, Some(about_proc));
+    let window = dialog(&format!("About {TITLE}"), owner, 522, 286, Some(about_proc));
 
     const SS_CENTER: u32 = 1;
     let heading = make_font(15.25, FW_SEMIBOLD, false);
@@ -424,29 +437,26 @@ fn about(owner: HWND) {
         "http://github.com/codegator/cg.traveler",
         [104, 157, 410, 20],
     );
-    child(window, "STATIC", "CodeGator:", 0, -1, [12, 183, 90, 20]);
-    link(window, "http://codegator.com", [104, 183, 410, 20]);
     child(
         window,
         "STATIC",
         ".NET Screen Saver:",
         0,
         -1,
-        [12, 226, 122, 20],
+        [12, 195, 122, 20],
     );
     link(
         window,
         "https://sites.harding.edu/fmccown/screensaver/screensaver.html",
-        [135, 226, 385, 20],
+        [135, 195, 385, 20],
     );
 
     button(
         window,
-        "Ok",
-        OK_ICON,
+        "OK",
         BS_DEFPUSHBUTTON as u32,
         ID_OK,
-        [218, 267, 89, 38],
+        [428, 241, 82, 28],
     );
     run_dialog(window);
 

@@ -384,3 +384,6 @@ launchSettings.json
 project.lock.json
 *.sublime-workspace
 
+
+# Local screenshots, not for the repository
+screenshots/

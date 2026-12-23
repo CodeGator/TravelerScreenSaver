@@ -8,6 +8,8 @@ pub enum Mode {
     Preview(isize),
     /// `/s`: run full screen.
     Run,
+    /// `/w`: watch for the mouse resting in the hot corner.
+    Watch,
 }
 
 pub fn parse(args: &[String]) -> Result<Mode, String> {
@@ -29,6 +31,7 @@ pub fn parse(args: &[String]) -> Result<Mode, String> {
     match first.as_str() {
         "/c" => Ok(Mode::Settings),
         "/s" => Ok(Mode::Run),
+        "/w" => Ok(Mode::Watch),
         "/p" => second
             .parse()
             .map(Mode::Preview)
@@ -53,6 +56,7 @@ mod tests {
         assert_eq!(parse_all(&["/c"]), Ok(Mode::Settings));
         assert_eq!(parse_all(&["/C:132456"]), Ok(Mode::Settings));
         assert_eq!(parse_all(&["/S"]), Ok(Mode::Run));
+        assert_eq!(parse_all(&["/w"]), Ok(Mode::Watch));
         assert_eq!(parse_all(&["/p", "4242"]), Ok(Mode::Preview(4242)));
         assert_eq!(parse_all(&["/p:4242"]), Ok(Mode::Preview(4242)));
     }

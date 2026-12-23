@@ -5,6 +5,7 @@ use crate::colors;
 use crate::dissolve;
 use crate::glitch;
 use crate::gpu::{FORMAT, Gpu, Picture, Scene};
+use crate::messages::{self, Schedule};
 use crate::options::Options;
 use crate::win::{error_box, instance, wide};
 use raw_window_handle::{
@@ -16,6 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: &str = "CG_Traveler";
@@ -134,22 +137,38 @@ pub fn run(options: &Options) -> Result<(), String> {
             bounds,
             null_mut(),
         )?;
-        displays.push(Display::new(
-            &gpu,
-            options,
-            window,
-            picture.as_ref(),
-            index,
-        )?);
+        let mut display = Display::new(&gpu, options, window, picture.as_ref(), index)?;
+        // Messages appear on the primary monitor only.
+        if bounds.left == 0 && bounds.top == 0 {
+            let schedule = Schedule::new(messages::load(), clock_seed());
+            display.scene.carry_messages(schedule);
+        }
+        displays.push(display);
     }
     for display in &displays {
-        unsafe {
-            ShowWindow(display.window, SW_SHOW);
-            SetForegroundWindow(display.window);
-        }
+        unsafe { ShowWindow(display.window, SW_SHOW) };
+    }
+    if let Some(display) = displays.first() {
+        take_focus(display.window);
     }
     play(&gpu, displays, dissolve::SECONDS);
     Ok(())
+}
+
+/// Brings a window to the front and gives it the keyboard. Windows refuses
+/// this to a program started in the background, unless it first shares input
+/// with the program in front.
+fn take_focus(window: HWND) {
+    unsafe {
+        let front = GetWindowThreadProcessId(GetForegroundWindow(), null_mut());
+        let own = GetCurrentThreadId();
+        let shared = front != 0 && front != own && AttachThreadInput(own, front, TRUE) != 0;
+        SetForegroundWindow(window);
+        SetFocus(window);
+        if shared {
+            AttachThreadInput(own, front, FALSE);
+        }
+    }
 }
 
 /// Draws inside the preview box of the Windows screen saver dialog.
@@ -173,6 +192,11 @@ fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64) {
     let started = Instant::now();
     let mut stopping: Option<Instant> = None;
     let mut message = MSG::default();
+    // Keys already down when this started, such as the one that started it.
+    let mut held = keys_down();
+    let interactive = displays
+        .first()
+        .is_some_and(|d| unsafe { GetWindowLongPtrW(d.window, GWLP_USERDATA) } == 0);
     'running: loop {
         unsafe {
             while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
@@ -194,6 +218,12 @@ fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64) {
         } else {
             1.0
         };
+        // A key press counts even if another program has the keyboard.
+        let down = keys_down();
+        if interactive && down.iter().zip(&held).any(|(&now, &before)| now && !before) {
+            STOP.store(true, Ordering::Relaxed);
+        }
+        held = down;
         if stopping.is_none() && STOP.load(Ordering::Relaxed) {
             stopping = Some(Instant::now());
         }
@@ -215,6 +245,11 @@ fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64) {
     for display in &displays {
         unsafe { ShowWindow(display.window, SW_HIDE) };
     }
+}
+
+/// Which keys and mouse buttons are down.
+fn keys_down() -> [bool; 255] {
+    std::array::from_fn(|key| key > 0 && unsafe { GetAsyncKeyState(key as i32) } < 0)
 }
 
 unsafe extern "system" fn collect_monitor(

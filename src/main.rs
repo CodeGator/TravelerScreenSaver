@@ -9,6 +9,8 @@ mod colors;
 mod dissolve;
 mod glitch;
 mod gpu;
+mod hotspot;
+mod messages;
 mod options;
 mod saver;
 mod settings;
@@ -46,6 +48,7 @@ fn main() {
     match mode {
         Mode::Settings => settings::show(&options),
         Mode::Run => saver::report(saver::run(&options)),
+        Mode::Watch => hotspot::watch(),
         Mode::Preview(parent) => saver::report(saver::preview(&options, parent as _)),
     }
 }

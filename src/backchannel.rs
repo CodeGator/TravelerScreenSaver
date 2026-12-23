@@ -146,6 +146,34 @@ pub fn probes(seed: u64, lanes: usize, width: f32, symbol: f32, progress: f32) -
         .collect()
 }
 
+/// A flurry of acknowledgements heading left from a message that has just
+/// been translated, `since` seconds ago.
+pub fn flurry(
+    seed: u64,
+    lanes: std::ops::Range<usize>,
+    from: f32,
+    symbol: f32,
+    since: f64,
+) -> Vec<Packet> {
+    let step = spacing(size(LAYERS.len() - 1, symbol));
+    (0..9u64)
+        .filter_map(|i| {
+            let id = hash(seed, i as i64, 0, 203);
+            let age = since - 0.16 * i as f64;
+            let speed = symbol * (24.0 + 12.0 * unit(id >> 8));
+            let x = from - age as f32 * speed;
+            let length = 2 + (id % 3) as usize;
+            (age >= 0.0 && x + length as f32 * step > 0.0).then(|| Packet {
+                x,
+                lane: lanes.start + (id >> 40) as usize % lanes.len().max(1),
+                depth: LAYERS.len() - 1,
+                length,
+                id,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -11,6 +11,26 @@ const VALUE: &str = "AppOptions";
 pub const SYMBOL_SIZES: std::ops::RangeInclusive<i32> = 20..=100;
 pub const SCROLL_SPEEDS: std::ops::RangeInclusive<i32> = 10..=300;
 
+pub const HOT_SECONDS: std::ops::RangeInclusive<i32> = 1..=10;
+
+/// The corners that can start the screen saver, with their names.
+pub const CORNERS: [(&str, Corner); 5] = [
+    ("Off", Corner::Off),
+    ("Top left", Corner::TopLeft),
+    ("Top right", Corner::TopRight),
+    ("Bottom left", Corner::BottomLeft),
+    ("Bottom right", Corner::BottomRight),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Corner {
+    Off,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Options {
@@ -19,6 +39,10 @@ pub struct Options {
     pub glow_color: String,
     /// How fast the front layer glides, in the same pixels per second.
     pub scroll_speed: i32,
+    /// One of the names in `CORNERS`.
+    pub hot_corner: String,
+    /// How long the mouse rests in the corner before the saver starts.
+    pub hot_seconds: i32,
 }
 
 impl Default for Options {
@@ -27,6 +51,8 @@ impl Default for Options {
             symbol_size: 44,
             glow_color: "Orange".to_string(),
             scroll_speed: 70,
+            hot_corner: "Off".to_string(),
+            hot_seconds: 3,
         }
     }
 }
@@ -41,7 +67,17 @@ impl Options {
         options.scroll_speed = options
             .scroll_speed
             .clamp(*SCROLL_SPEEDS.start(), *SCROLL_SPEEDS.end());
+        options.hot_seconds = options
+            .hot_seconds
+            .clamp(*HOT_SECONDS.start(), *HOT_SECONDS.end());
         options
+    }
+
+    pub fn corner(&self) -> Corner {
+        CORNERS
+            .iter()
+            .find(|(name, _)| *name == self.hot_corner)
+            .map_or(Corner::Off, |&(_, corner)| corner)
     }
 
     pub fn load() -> Self {
@@ -109,9 +145,13 @@ mod tests {
 
     #[test]
     fn round_trips() {
-        let json = r#"{"SymbolSize":48,"GlowColor":"Lime","ScrollSpeed":90}"#;
+        let json = concat!(
+            r#"{"SymbolSize":48,"GlowColor":"Lime","ScrollSpeed":90,"#,
+            r#""HotCorner":"Top right","HotSeconds":4}"#
+        );
         let options = Options::from_json(json);
         assert_eq!((options.symbol_size, options.scroll_speed), (48, 90));
+        assert_eq!(options.corner(), Corner::TopRight);
         assert_eq!(serde_json::to_string(&options).unwrap(), json);
     }
 

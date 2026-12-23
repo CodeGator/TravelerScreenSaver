@@ -4,6 +4,7 @@ use crate::atlas::{self, Atlas};
 use crate::backchannel;
 use crate::dissolve::{self, MAX_ROWS, TRAIL, Tear, WAITING};
 use crate::glitch;
+use crate::messages::{self, Level, Message, Schedule, Shape};
 use crate::options::Options;
 use crate::stream::{CELL_WIDTH, LAYERS, ROW_HEIGHT, View, hash, row_top};
 use bytemuck::{Pod, Zeroable};
@@ -72,6 +73,7 @@ pub struct Gpu {
     sampler: wgpu::Sampler,
     atlas: wgpu::TextureView,
     glyphs: u32,
+    lettered: bool,
 }
 
 impl Gpu {
@@ -156,8 +158,8 @@ impl Gpu {
             &device,
             &queue,
             wgpu::TextureFormat::R8Unorm,
-            atlas::SIZE as u32,
-            atlas::SIZE as u32,
+            atlas::WIDTH as u32,
+            atlas::HEIGHT as u32,
             1,
             &symbols.mips,
         );
@@ -173,6 +175,7 @@ impl Gpu {
             sampler,
             atlas,
             glyphs: symbols.glyphs,
+            lettered: symbols.lettered,
         })
     }
 }
@@ -268,6 +271,8 @@ pub struct Scene {
     seed: u64,
     tear: Tear,
     has_desktop: bool,
+    /// Only one screen carries the messages.
+    schedule: Option<Schedule>,
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     symbols: Vec<Symbol>,
@@ -340,11 +345,17 @@ impl Scene {
             color: [16, 8, 0].map(|shift| ((color >> shift) & 0xFF) as f32 / 255.0),
             seed,
             has_desktop: desktop.is_some(),
+            schedule: None,
             uniform,
             bind_group,
             symbols: Vec::new(),
             buffer: symbol_buffer(gpu, 1024),
         }
+    }
+
+    /// Has this screen show the messages.
+    pub fn carry_messages(&mut self, schedule: Schedule) {
+        self.schedule = Some(schedule);
     }
 
     /// Draws one frame. `progress` runs from 0 to 1 during the opening, and
@@ -359,6 +370,21 @@ impl Scene {
     ) {
         self.collect_symbols(gpu.glyphs, seconds, progress);
         self.interfere(seconds, progress, collapse);
+        if gpu.lettered && progress >= 1.0 {
+            self.collect_message(gpu.glyphs, seconds, collapse);
+        }
+        self.present_symbols(gpu, target, seconds, progress, collapse);
+    }
+
+    /// Sends the collected symbols to the graphics card.
+    fn present_symbols(
+        &mut self,
+        gpu: &Gpu,
+        target: &wgpu::TextureView,
+        seconds: f64,
+        progress: f32,
+        collapse: Option<f32>,
+    ) {
         let bytes: &[u8] = bytemuck::cast_slice(&self.symbols);
         if bytes.len() as u64 > self.buffer.size() {
             self.buffer = symbol_buffer(gpu, bytes.len() as u64 * 2);
@@ -478,6 +504,125 @@ impl Scene {
             true
         });
         self.symbols.append(&mut ghosts);
+    }
+
+    /// The message being translated, if one has arrived.
+    fn collect_message(&mut self, glyphs: u32, seconds: f64, collapse: Option<f32>) {
+        let Some(mut schedule) = self.schedule.take() else {
+            return;
+        };
+        if let Some((message, age)) = schedule.at(seconds) {
+            // It goes early in the collapse.
+            let fade = 1.0 - (collapse.unwrap_or(0.0) * 3.0).min(1.0);
+            self.draw_message(message, age, glyphs, seconds, fade);
+        }
+        self.schedule = Some(schedule);
+    }
+
+    fn draw_message(&mut self, message: &Message, age: f64, glyphs: u32, seconds: f64, fade: f32) {
+        if message.width() == 0 {
+            return;
+        }
+        let front = LAYERS.len() - 1;
+        // Lettering is a little larger than the data, to be read.
+        let longest = messages::LINE as f32 * 0.92 + 4.0;
+        let size = (self.symbol * 1.15).min(self.width as f32 / longest);
+        let cell = 0.9 * size;
+        // It sits on the front layer's own rows.
+        let row = self.symbol * ROW_HEIGHT;
+        let lines = message.lines.len();
+        let first = ((0.5 * self.height as f32 - row_top(front, row)) / row - 0.5 * lines as f32)
+            .round()
+            .max(0.0);
+        let top = row_top(front, row) + first * row;
+        let block = [cell * message.width() as f32, row * lines as f32];
+        let left = (self.width as f32 - block[0]) / 2.0;
+
+        // Dim the stream behind.
+        let backing = message.backing(age) * fade;
+        let (x, y) = (left - 1.5 * cell, top - 0.6 * row);
+        let (w, h) = (block[0] + 3.0 * cell, block[1] + 0.75 * row);
+        let [r, g, b, _] = [BACKGROUND.r, BACKGROUND.g, BACKGROUND.b, 1.0].map(|c| c as f32);
+        // The soft block's edges are inside its tile, so draw it oversize.
+        self.symbols.push(flat(
+            atlas::SOFT_BLOCK,
+            [x - 0.12 * w, y - 0.2 * h, 1.24 * w, 1.4 * h],
+            [r, g, b, 0.9 * backing],
+        ));
+
+        let pulse = 0.85 + 0.15 * (seconds * 5.0).sin() as f32;
+        let (core, halo) = match message.level {
+            Level::Message => (
+                self.color.map(|c| c + (1.0 - c) * 0.45),
+                [self.color[0], self.color[1] * 0.85, self.color[2]],
+            ),
+            Level::Alert => (self.color.map(|c| c + (1.0 - c) * 0.82), self.color),
+            Level::Critical => ([1.0, 0.26, 0.16], [0.95, 0.04, 0.02]),
+        };
+        if message.level == Level::Critical {
+            let line = (0.06 * size).max(1.0);
+            let color = [0.95, 0.1, 0.06, backing * pulse];
+            for rect in [
+                [x, y, w, line],
+                [x, y + h - line, w, line],
+                [x, y, line, h],
+                [x + w - line, y, line, h],
+            ] {
+                self.symbols.push(flat(atlas::SOLID_BLOCK, rect, color));
+            }
+        }
+
+        for place in message.places(age) {
+            // Symbols are smaller than letters, to fit the narrow places.
+            let (uv, mut height) = match place.shape {
+                Shape::Symbol(pick) => (tile_of(front, pick % glyphs), 0.74 * size),
+                Shape::Letter(letter) => (extra_tile(atlas::letter_index(letter)), size),
+                Shape::Blank => continue,
+            };
+            // They arrive at full size, moving with the stream, and brake.
+            let arriving = (1.0 - age / messages::CATCH).max(0.0) as f32;
+            height += (self.symbol - height).max(0.0) * arriving;
+            let slide = -arriving * arriving * 0.5 * self.speed * messages::CATCH as f32;
+            // On the way out they pick up speed again.
+            let drift = self.speed * (place.drifting + 1.5 * place.drifting.powi(2)) as f32;
+            let center_x = left + (place.column as f32 + 0.5) * cell + slide + drift;
+            let center_y = top + place.line as f32 * row + 0.5 * self.symbol;
+            let quad = height * atlas::TILE as f32 / atlas::GLYPH as f32;
+            let core = core.map(|c| c + (1.0 - c) * 0.7 * place.flare);
+            let mut opacity = place.opacity * fade;
+            if message.level != Level::Message {
+                opacity *= pulse + (1.0 - pulse) * place.flare;
+            }
+            self.symbols.push(Symbol {
+                rect: [center_x - quad / 2.0, center_y - quad / 2.0, quad, quad],
+                uv,
+                core: [core[0], core[1], core[2], opacity],
+                halo: [halo[0], halo[1], halo[2], 0.0],
+            });
+        }
+
+        // Acknowledge it.
+        let lanes = (first as usize).saturating_sub(1)..first as usize + lines + 1;
+        let since = age - message.translated();
+        let small = backchannel::size(front, self.symbol);
+        let quad = small * atlas::TILE as f32 / atlas::GLYPH as f32;
+        for packet in backchannel::flurry(self.seed, lanes, x, self.symbol, since) {
+            for i in 0..packet.length {
+                let Some(pick) = backchannel::symbol(packet.id, i, seconds) else {
+                    continue;
+                };
+                let left = packet.x + i as f32 * backchannel::spacing(small);
+                let top = self.lane_top(packet.lane);
+                let margin = (quad - small) / 2.0;
+                let [r, g, b] = self.color;
+                self.symbols.push(Symbol {
+                    rect: [left - margin, top - margin, quad, quad],
+                    uv: tile_of(front, pick % glyphs),
+                    core: [r, g * 0.66, b.max(0.14), 0.95 * fade],
+                    halo: [r * 0.9, g * 0.32, b, 0.0],
+                });
+            }
+        }
     }
 
     fn collect_symbols(&mut self, glyphs: u32, seconds: f64, progress: f32) {
@@ -674,12 +819,45 @@ impl Scene {
     }
 }
 
+/// Where a tile sits in the atlas, from 0 to 1.
+fn tile_at(column: usize, row: usize) -> [f32; 4] {
+    let width = atlas::TILE as f32 / atlas::WIDTH as f32;
+    let height = atlas::TILE as f32 / atlas::HEIGHT as f32;
+    [column as f32 * width, row as f32 * height, width, height]
+}
+
 /// Where a symbol sits in the atlas, for one layer.
 fn tile_of(depth: usize, glyph: u32) -> [f32; 4] {
-    let tile = atlas::TILE as f32 / atlas::SIZE as f32;
-    let column = glyph as usize % atlas::COLUMNS;
-    let row = depth * atlas::ROWS_PER_LAYER + glyph as usize / atlas::COLUMNS;
-    [column as f32 * tile, row as f32 * tile, tile, tile]
+    tile_at(
+        glyph as usize % atlas::COLUMNS,
+        depth * atlas::ROWS_PER_LAYER + glyph as usize / atlas::COLUMNS,
+    )
+}
+
+/// Where a letter or block sits in the atlas.
+fn extra_tile(index: usize) -> [f32; 4] {
+    let (column, row) = atlas::extra_tile(index);
+    tile_at(column, row)
+}
+
+/// A plain rectangle of one color.
+fn flat(block: usize, rect: [f32; 4], color: [f32; 4]) -> Symbol {
+    let mut uv = extra_tile(block);
+    if block == atlas::SOLID_BLOCK {
+        // Stay clear of the neighbouring tiles.
+        uv = [
+            uv[0] + 0.25 * uv[2],
+            uv[1] + 0.25 * uv[3],
+            0.5 * uv[2],
+            0.5 * uv[3],
+        ];
+    }
+    Symbol {
+        rect,
+        uv,
+        core: color,
+        halo: [color[0], color[1], color[2], 0.0],
+    }
 }
 
 fn symbol_buffer(gpu: &Gpu, size: u64) -> wgpu::Buffer {
@@ -779,6 +957,16 @@ mod tests {
         }
     }
 
+    fn save(folder: &str, name: &str, gpu: &Gpu, texture: &wgpu::Texture) {
+        let mut pixels = read_back(gpu, texture);
+        pixels.chunks_mut(4).for_each(|p| p.swap(0, 2));
+        let file = std::fs::File::create(format!("{folder}/{name}.png")).unwrap();
+        let mut encoder = png::Encoder::new(file, texture.width(), texture.height());
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&pixels).unwrap();
+    }
+
     #[test]
     fn draws_the_desktop_first_and_the_stream_later() {
         let gpu = Gpu::new().unwrap();
@@ -833,16 +1021,38 @@ mod tests {
             ("stream", 12.0, 1.0),
         ] {
             scene.draw(&gpu, &view, seconds, progress, None);
-            let mut pixels = read_back(&gpu, &texture);
-            pixels.chunks_mut(4).for_each(|p| p.swap(0, 2));
-            let file = std::fs::File::create(format!("{folder}/{name}.png")).unwrap();
-            let mut encoder = png::Encoder::new(file, width, height);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder
-                .write_header()
-                .unwrap()
-                .write_image_data(&pixels)
-                .unwrap();
+            save(&folder, name, &gpu, &texture);
+        }
+
+        for (name, line, age) in [
+            (
+                "message-translating",
+                "Traveler 3468: proceed to the rendezvous at 2100 hours.",
+                4.0,
+            ),
+            (
+                "message",
+                "Traveler 3468: proceed to the rendezvous at 2100 hours.",
+                12.0,
+            ),
+            (
+                "alert",
+                "!Your cover may be compromised. Change your routine.",
+                12.0,
+            ),
+            (
+                "critical",
+                "!!Abort the mission. Leave the building now.",
+                5.1,
+            ),
+        ] {
+            let text = &messages::parse(line)[0];
+            let message = Message::new(text, 9);
+            scene.symbols.clear();
+            scene.collect_symbols(gpu.glyphs, 100.0, 1.0);
+            scene.draw_message(&message, age, gpu.glyphs, 100.0, 1.0);
+            scene.present_symbols(&gpu, &view, 100.0, 1.0, None);
+            save(&folder, name, &gpu, &texture);
         }
 
         let start = std::time::Instant::now();
