@@ -17,6 +17,10 @@ Download the `.msi` from the
 then choose **TravelerScreenSaver** in Windows' screen saver settings. The
 installer is not code-signed, so Windows may warn before running it.
 
+Upgrading from 0.2.0, when it was called CG_Traveler: choose it again in
+Windows, then open its settings once. That brings your settings, messages and
+hot corner across.
+
 ## Build
 
 ```powershell
@@ -53,6 +57,7 @@ Copy `TravelerScreenSaver.scr` somewhere permanent, then right click it and choo
 | `src/saver.rs` | Windows, timer and input |
 | `src/settings.rs` | The Settings dialog |
 | `src/options.rs` | Settings stored in the registry |
+| `src/upgrade.rs` | Carrying settings over from 0.2.0 |
 | `fonts/`, `assets/` | The Travelers font and the About icon |
 
 ## Messages

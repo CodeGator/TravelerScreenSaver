@@ -4,6 +4,7 @@
 //! No Windows or GPU code lives here.
 
 use crate::stream::{hash, unit};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
@@ -153,17 +154,65 @@ pub fn built_in() -> Vec<Text> {
     parse(BUILT_IN)
 }
 
-/// Where the user's own list is kept.
-fn own_file() -> Option<std::path::PathBuf> {
+/// Where a list is kept, under the program's name of the time.
+fn file_of(program: &str) -> Option<PathBuf> {
     let folder = std::env::var_os("APPDATA")?;
-    Some(std::path::Path::new(&folder).join(r"CodeGator\TravelerScreenSaver\messages.txt"))
+    Some(
+        Path::new(&folder)
+            .join("CodeGator")
+            .join(program)
+            .join("messages.txt"),
+    )
 }
 
-/// The user's list, or the built in messages if they have not made one.
+/// Where the user's own list is kept.
+fn own_file() -> Option<PathBuf> {
+    file_of("TravelerScreenSaver")
+}
+
+/// The user's list, or the built in messages if they have not made one or it
+/// cannot be read.
 pub fn load() -> Vec<Text> {
     own_file()
         .and_then(|file| std::fs::read(file).ok())
         .map_or_else(built_in, |bytes| parse(&String::from_utf8_lossy(&bytes)))
+}
+
+/// A list that is going to be written back, so it must be read exactly. It is
+/// an error if there is one that cannot be.
+pub fn load_to_edit() -> std::io::Result<Vec<Text>> {
+    match own_file() {
+        Some(file) => read_exactly(&file),
+        None => Ok(built_in()),
+    }
+}
+
+fn read_exactly(file: &Path) -> std::io::Result<Vec<Text>> {
+    match std::fs::read_to_string(file) {
+        Ok(words) => Ok(parse(&words)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(built_in()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Moves a list made under an earlier name of the program. Such a list added
+/// to the built in messages rather than replacing them.
+pub fn carry_over(old_name: &str) -> std::io::Result<()> {
+    match (file_of(old_name), own_file()) {
+        (Some(old), Some(new)) => carry(&old, &new),
+        _ => Ok(()),
+    }
+}
+
+fn carry(old: &Path, new: &Path) -> std::io::Result<()> {
+    if new.try_exists()? || !old.try_exists()? {
+        return Ok(());
+    }
+    let mut texts = built_in();
+    texts.extend(parse(&String::from_utf8_lossy(&std::fs::read(old)?)));
+    write_list(new, &texts)?;
+    // Kept, but not to be carried over again.
+    std::fs::rename(old, old.with_file_name("messages-0.2.0.txt"))
 }
 
 /// Writes messages in the form that `parse` reads, leaving out empty ones.
@@ -193,6 +242,10 @@ fn written(texts: &[Text]) -> String {
 /// that new built in messages still arrive with later versions.
 pub fn save(texts: &[Text]) -> std::io::Result<()> {
     let file = own_file().ok_or(std::io::ErrorKind::NotFound)?;
+    write_list(&file, texts)
+}
+
+fn write_list(file: &Path, texts: &[Text]) -> std::io::Result<()> {
     if parse(&written(texts)) == built_in() {
         return match std::fs::remove_file(file) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
@@ -547,6 +600,43 @@ mod tests {
                 text(Level::Alert, "Run")
             ]
         );
+    }
+
+    /// An empty folder of this test's own.
+    fn folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("tss-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    #[test]
+    fn will_not_edit_what_it_cannot_read() {
+        let folder = folder("read");
+        let file = folder.join("messages.txt");
+        assert_eq!(read_exactly(&file).unwrap(), built_in());
+        std::fs::write(&file, b"caf\xe9").unwrap();
+        assert!(read_exactly(&file).is_err());
+        // A folder cannot be read as a file.
+        assert!(read_exactly(&folder).is_err());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn carries_an_old_list_over_once() {
+        let folder = folder("carry");
+        let (old, new) = (folder.join("messages.txt"), folder.join("new/messages.txt"));
+        std::fs::write(&old, "!Run").unwrap();
+        carry(&old, &new).unwrap();
+        let texts = read_exactly(&new).unwrap();
+        assert_eq!(texts.len(), built_in().len() + 1);
+        assert_eq!(texts.last(), parse("!Run").last());
+        assert!(!old.exists());
+        // Restoring the built in list must not bring the old one back.
+        std::fs::remove_file(&new).unwrap();
+        carry(&old, &new).unwrap();
+        assert!(!new.exists());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

@@ -204,6 +204,10 @@ fn close(window: HWND) {
 }
 
 fn save(window: HWND) {
+    // Leave the file as it is, comments and all.
+    if !CHANGED.get() {
+        return close(window);
+    }
     let texts = TEXTS.with(|texts| texts.borrow().clone());
     match messages::save(&texts) {
         Ok(()) => close(window),
@@ -219,7 +223,13 @@ fn cancel(window: HWND) {
 
 /// Shows the Messages window over the settings dialog, until it is closed.
 pub fn show(owner: HWND) {
-    TEXTS.with(|texts| *texts.borrow_mut() = messages::load());
+    let loaded = match messages::load_to_edit() {
+        Ok(texts) => texts,
+        Err(error) => {
+            return error_box(&format!("Failed to read your messages!\nError: {error}"));
+        }
+    };
+    TEXTS.with(|texts| *texts.borrow_mut() = loaded);
     CHANGED.set(false);
 
     // Act as a modal dialog.

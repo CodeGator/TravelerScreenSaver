@@ -17,6 +17,7 @@ mod options;
 mod saver;
 mod settings;
 mod stream;
+mod upgrade;
 mod win;
 
 use args::Mode;
@@ -45,6 +46,10 @@ fn main() {
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
     };
     unsafe { SetProcessDpiAwarenessContext(awareness) };
+
+    if matches!(mode, Mode::Settings | Mode::Run) {
+        upgrade::carry_over();
+    }
 
     let options = Options::load();
     match mode {

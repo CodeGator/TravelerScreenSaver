@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::System::Registry::*;
 
-const KEY: &str = r"SOFTWARE\CodeGator\TravelerScreenSaver";
+pub const KEY: &str = r"SOFTWARE\CodeGator\TravelerScreenSaver";
 const VALUE: &str = "AppOptions";
 
 pub const SYMBOL_SIZES: std::ops::RangeInclusive<i32> = 20..=100;
@@ -81,7 +81,12 @@ impl Options {
     }
 
     pub fn load() -> Self {
-        let (key, value) = (wide(KEY), wide(VALUE));
+        Self::stored(KEY).unwrap_or_default()
+    }
+
+    /// What is saved under a registry key of the user's, if anything.
+    pub fn stored(key: &str) -> Option<Self> {
+        let (key, value) = (wide(key), wide(VALUE));
         let mut buffer = [0u16; 2048];
         let mut bytes = size_of_val(&buffer) as u32;
         let status = unsafe {
@@ -96,10 +101,10 @@ impl Options {
             )
         };
         if status != 0 {
-            return Self::default();
+            return None;
         }
         let text = String::from_utf16_lossy(&buffer[..bytes as usize / 2]);
-        Self::from_json(text.trim_end_matches('\0'))
+        Some(Self::from_json(text.trim_end_matches('\0')))
     }
 
     pub fn save(&self) -> std::io::Result<()> {
