@@ -38,7 +38,6 @@ Copy `CG_Traveler.scr` somewhere permanent, then right click it and choose
 | `src/settings.rs` | The Settings dialog |
 | `src/options.rs` | Settings stored in the registry |
 | `fonts/`, `assets/` | The Travelers font and the About icon |
-| `csharp/` | The original C# version, no longer developed |
 
 ## Messages
 
