@@ -563,7 +563,7 @@ impl Scene {
             if self.beeped != Some(message.id()) {
                 self.beeped = Some(message.id());
                 if self.sound {
-                    sound::incoming();
+                    sound::incoming(message.level);
                 }
             }
             // It goes early in the collapse.
