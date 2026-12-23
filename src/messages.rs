@@ -84,15 +84,6 @@ STAND BY FOR FURTHER INSTRUCTIONS.
 !MESSENGER SHUTOFF SCRIPT: ACTIVE. INTERRUPT VISUAL CONTACT AFTER 20 SECONDS.
 ";
 
-/// How a messenger may close what they have said.
-const SIGN_OFFS: [&str; 3] = [
-    "MISSION PARAMETERS UPDATED.|END OF MESSAGE",
-    "THE GRAND PLAN CONTINUES.|END OF MESSAGE",
-    "WELCOME TO THE 21ST",
-];
-/// The share of messages and alerts that are closed with one.
-const SIGNED: f32 = 0.5;
-
 /// Puts fresh numbers in place of `{ID}`, `{ELEVATION}`, `{LAT}` and `{LON}`.
 /// Positions are around Seattle, where the show is set.
 fn filled(words: &str, roll: u64) -> String {
@@ -106,17 +97,10 @@ fn filled(words: &str, roll: u64) -> String {
         .replace("{LON}", &format!("{:.4}", 122.20 + 0.25 * pick(3)))
 }
 
-/// The message as delivered: with its numbers filled in, and sometimes with a sign off, unless it is critical.
+/// The message as delivered: with its numbers filled in.
 fn delivered(text: &Text, roll: u64) -> Text {
     let mut text = text.clone();
     text.words = filled(&text.words, roll);
-    if text.level != Level::Critical && unit(roll) < SIGNED {
-        let sign_off = SIGN_OFFS[(roll >> 32) as usize % SIGN_OFFS.len()];
-        let signed = format!("{}|{sign_off}", text.words);
-        if lines(&signed).len() <= LINES {
-            text.words = signed;
-        }
-    }
     text
 }
 
@@ -607,16 +591,14 @@ mod tests {
 
     #[test]
     fn built_in_messages_fit_whole() {
-        // Even with the longest sign off, nothing is cut short.
+        // Nothing is cut short.
         let plain = |words: &str| {
             let spaced = words.replace('|', " ").to_uppercase();
             spaced.split_whitespace().collect::<Vec<_>>().join(" ")
         };
         for text in parse(BUILT_IN) {
-            for sign_off in SIGN_OFFS {
-                let words = format!("{}|{sign_off}", filled(&text.words, 1));
-                assert_eq!(plain(&wrap(&words).join(" ")), plain(&words));
-            }
+            let words = filled(&text.words, 1);
+            assert_eq!(plain(&wrap(&words).join(" ")), plain(&words));
         }
     }
 
@@ -636,15 +618,13 @@ mod tests {
     }
 
     #[test]
-    fn some_messages_are_signed_off() {
-        let signed = |line: &str| {
+    fn no_message_is_signed_off() {
+        for line in ["hello", "!look", "!!run"] {
             let text = &parse(line)[0];
-            (0..1000)
-                .filter(|&i| delivered(text, hash(1, i, 0, 0)) != *text)
-                .count()
-        };
-        assert!((400..600).contains(&signed("hello")));
-        assert_eq!(signed("!!run"), 0);
+            for i in 0..1000 {
+                assert_eq!(delivered(text, hash(1, i, 0, 0)), *text);
+            }
+        }
     }
 
     #[test]
