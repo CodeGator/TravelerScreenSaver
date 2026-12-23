@@ -273,6 +273,7 @@ fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64) -> Result<(), Strin
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+    crate::sound::stop();
     // Give the desktop back before spending any time cleaning up.
     for display in &displays {
         // SAFETY: A handle that is stale or null only makes the call fail.

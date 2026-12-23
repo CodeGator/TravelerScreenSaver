@@ -43,6 +43,8 @@ pub struct Options {
     pub hot_corner: String,
     /// How long the mouse rests in the corner before the saver starts.
     pub hot_seconds: i32,
+    /// Whether a message or alert arrives with a sound.
+    pub sound: bool,
 }
 
 impl Default for Options {
@@ -53,6 +55,7 @@ impl Default for Options {
             scroll_speed: 70,
             hot_corner: "Off".to_string(),
             hot_seconds: 3,
+            sound: true,
         }
     }
 }
@@ -157,11 +160,13 @@ mod tests {
     fn round_trips() {
         let json = concat!(
             r#"{"SymbolSize":48,"GlowColor":"Lime","ScrollSpeed":90,"#,
-            r#""HotCorner":"Top right","HotSeconds":4}"#
+            r#""HotCorner":"Top right","HotSeconds":4,"Sound":false}"#
         );
         let options = Options::from_json(json);
         assert_eq!((options.symbol_size, options.scroll_speed), (48, 90));
         assert_eq!(options.corner(), Corner::TopRight);
+        assert!(!options.sound);
+        assert!(Options::from_json("{}").sound);
         assert_eq!(serde_json::to_string(&options).unwrap(), json);
     }
 

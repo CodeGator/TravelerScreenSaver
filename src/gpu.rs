@@ -6,6 +6,7 @@ use crate::dissolve::{self, MAX_ROWS, TRAIL, Tear, WAITING};
 use crate::glitch;
 use crate::messages::{self, Level, Message, Schedule, Shape};
 use crate::options::Options;
+use crate::sound;
 use crate::stream::{CELL_WIDTH, LAYERS, ROW_HEIGHT, View, hash, row_top, unit};
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashSet;
@@ -307,6 +308,10 @@ pub struct Scene {
     has_desktop: bool,
     /// Only one screen carries the messages.
     schedule: Option<Schedule>,
+    /// The message whose arrival has been heard.
+    beeped: Option<u64>,
+    /// Whether a message arrives with a sound.
+    sound: bool,
     /// What has been pulled for each place of the message with this number.
     pulls: (u64, Vec<Option<Pull>>),
     /// The front cells that are gone from the stream, leaving holes.
@@ -384,6 +389,8 @@ impl Scene {
             seed,
             has_desktop: desktop.is_some(),
             schedule: None,
+            beeped: None,
+            sound: options.sound,
             pulls: (0, Vec::new()),
             taken: HashSet::new(),
             uniform,
@@ -552,6 +559,13 @@ impl Scene {
             return;
         };
         if let Some((message, age)) = schedule.at(seconds) {
+            // Each message and alert comes in with a swell of beeps, if they are wanted.
+            if self.beeped != Some(message.id()) {
+                self.beeped = Some(message.id());
+                if self.sound {
+                    sound::incoming();
+                }
+            }
             // It goes early in the collapse.
             let fade = 1.0 - (collapse.unwrap_or(0.0) * 3.0).min(1.0);
             self.draw_message(message, age, glyphs, seconds, fade);

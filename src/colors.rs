@@ -1,4 +1,4 @@
-//! The named colors offered by the settings dialog, taken from .NET's KnownColor.
+//! Glow colors: `#RRGGBB`, and the .NET color names that earlier versions saved.
 
 pub const COLORS: &[(&str, u32)] = &[
     ("AliceBlue", 0xFFF0F8FF),
@@ -142,12 +142,24 @@ pub const COLORS: &[(&str, u32)] = &[
     ("YellowGreen", 0xFF9ACD32),
 ];
 
-/// Looks a color up by name, falling back to orange.
-pub fn argb(name: &str) -> u32 {
+/// Reads a color saved as `#RRGGBB`, or else one of the names that earlier versions saved,
+/// falling back to orange.
+pub fn argb(color: &str) -> u32 {
+    if let Some(hex) = color.strip_prefix('#')
+        && hex.len() == 6
+        && let Ok(rgb) = u32::from_str_radix(hex, 16)
+    {
+        return 0xFF00_0000 | rgb;
+    }
     COLORS
         .iter()
-        .find(|(n, _)| *n == name)
+        .find(|(n, _)| *n == color)
         .map_or(0xFFFF_A500, |&(_, argb)| argb)
+}
+
+/// A color as it is saved: `#RRGGBB`.
+pub fn hex(argb: u32) -> String {
+    format!("#{:06X}", argb & 0x00FF_FFFF)
 }
 
 #[cfg(test)]
@@ -159,5 +171,14 @@ mod tests {
         assert_eq!(argb("Orange"), 0xFFFF_A500);
         assert_eq!(argb("Lime"), 0xFF00_FF00);
         assert_eq!(argb("nonsense"), argb("Orange"));
+    }
+
+    #[test]
+    fn reads_and_writes_hex() {
+        assert_eq!(argb("#12ab9F"), 0xFF12_AB9F);
+        assert_eq!(hex(0xFF12_AB9F), "#12AB9F");
+        assert_eq!(argb(&hex(argb("Lime"))), argb("Lime"));
+        assert_eq!(argb("#12"), argb("Orange"));
+        assert_eq!(argb("#GGGGGG"), argb("Orange"));
     }
 }

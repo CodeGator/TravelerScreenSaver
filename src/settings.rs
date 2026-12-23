@@ -1,15 +1,18 @@
 //! The settings dialog, and the helpers it shares with the About window.
 
 use crate::about;
-use crate::colors::COLORS;
+use crate::colors;
 use crate::editor;
 use crate::hotspot;
 use crate::options::{CORNERS, HOT_SECONDS, Options, SCROLL_SPEEDS, SYMBOL_SIZES};
 use crate::win::{TITLE, error_box_over, instance, wide};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::UI::Controls::Dialogs::{
+    CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW, ChooseColorW,
+};
 use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -28,6 +31,7 @@ const ID_CORNER: i32 = 107;
 const ID_WAIT: i32 = 108;
 const ID_WAIT_LABEL: i32 = 109;
 const ID_MESSAGES: i32 = 110;
+const ID_SOUND: i32 = 111;
 
 // Trackbar messages, which windows-sys does not define.
 const TBM_GETPOS: u32 = WM_USER;
@@ -38,6 +42,61 @@ const TBM_SETTICFREQ: u32 = WM_USER + 20;
 
 thread_local! {
     static FONT: RefCell<HFONT> = const { RefCell::new(null_mut()) };
+    /// The glow color chosen so far, as ARGB.
+    static COLOR: Cell<u32> = const { Cell::new(0) };
+}
+
+/// ARGB to the BGR that GDI uses.
+fn colorref(argb: u32) -> u32 {
+    (argb & 0xFF00) | ((argb & 0xFF) << 16) | ((argb >> 16) & 0xFF)
+}
+
+/// Lets the user pick the glow color, starting from the current one.
+fn pick_color(dialog: HWND) {
+    let current = COLOR.get();
+    let mut custom = [0u32; 16];
+    let mut choose = CHOOSECOLORW {
+        lStructSize: size_of::<CHOOSECOLORW>() as u32,
+        hwndOwner: dialog,
+        rgbResult: colorref(current),
+        lpCustColors: custom.as_mut_ptr(),
+        Flags: CC_RGBINIT | CC_FULLOPEN,
+        ..Default::default()
+    };
+    // SAFETY: `choose` and `custom`, which holds the 16 colors it expects, outlive the call.
+    if unsafe { ChooseColorW(&mut choose) } != 0 {
+        COLOR.set(0xFF00_0000 | colorref(choose.rgbResult));
+        // SAFETY: A handle that is stale or null only makes the call fail.
+        unsafe { InvalidateRect(GetDlgItem(dialog, ID_COLOR), null(), 0) };
+    }
+}
+
+/// Paints the color button as a swatch of the chosen color.
+///
+/// # Safety
+///
+/// `lparam` must be the one Windows sent with `WM_DRAWITEM`.
+unsafe fn draw_swatch(lparam: LPARAM) {
+    // SAFETY: For `WM_DRAWITEM`, `lparam` points to a `DRAWITEMSTRUCT` that lasts through the call.
+    unsafe {
+        let item = &*(lparam as *const DRAWITEMSTRUCT);
+        let mut area = item.rcItem;
+        let sunk = item.itemState & ODS_SELECTED != 0;
+        DrawEdge(
+            item.hDC,
+            &mut area,
+            if sunk { EDGE_SUNKEN } else { EDGE_RAISED },
+            BF_RECT | BF_ADJUST,
+        );
+        let brush = CreateSolidBrush(colorref(COLOR.get()));
+        FillRect(item.hDC, &area, brush);
+        DeleteObject(brush);
+        if item.itemState & ODS_FOCUS != 0 {
+            let mut focus = area;
+            InflateRect(&mut focus, -scale(2), -scale(2));
+            DrawFocusRect(item.hDC, &focus);
+        }
+    }
 }
 
 /// Scales a 96 DPI measurement to the system DPI.
@@ -347,13 +406,14 @@ pub fn show(options: &Options) {
     tooltip(window, size, "How big should the symbols be?");
 
     child(window, "STATIC", "Glow Color:", 0, -1, [12, 157, 280, 23]);
-    let names: Vec<&str> = COLORS.iter().map(|&(name, _)| name).collect();
-    let color = combo(
+    COLOR.set(colors::argb(&options.glow_color));
+    let color = child(
         window,
+        "BUTTON",
+        "",
+        WS_TABSTOP | BS_OWNERDRAW as u32,
         ID_COLOR,
-        &names,
-        &options.glow_color,
-        [14, 183, 278, 300],
+        [14, 181, 278, 28],
     );
     tooltip(window, color, "What color should we paint with?");
 
@@ -388,6 +448,22 @@ pub fn show(options: &Options) {
     );
 
     button(window, "Messages...", 0, ID_MESSAGES, [12, 362, 110, 28]);
+    button(
+        window,
+        "Play a sound",
+        BS_AUTOCHECKBOX as u32,
+        ID_SOUND,
+        [136, 364, 156, 24],
+    );
+    // SAFETY: The message carries no pointer.
+    unsafe {
+        let check = if options.sound {
+            BST_CHECKED
+        } else {
+            BST_UNCHECKED
+        };
+        SendDlgItemMessageW(window, ID_SOUND, BM_SETCHECK, check as WPARAM, 0);
+    }
 
     button(window, "About", 0, ID_ABOUT, [12, 404, 82, 28]);
     button(
@@ -411,9 +487,11 @@ fn save(dialog: HWND) -> bool {
         hot_seconds: position(dialog, ID_WAIT),
         ..Options::load()
     };
-    if let Some(&(name, _)) = COLORS.get(selection(dialog, ID_COLOR)) {
-        options.glow_color = name.to_string();
-    }
+    options.glow_color = colors::hex(COLOR.get());
+    // SAFETY: A handle that is stale or null only makes the call fail. The message carries no
+    // pointer.
+    options.sound =
+        unsafe { SendDlgItemMessageW(dialog, ID_SOUND, BM_GETCHECK, 0, 0) as u32 == BST_CHECKED };
     if let Some(&(name, _)) = CORNERS.get(selection(dialog, ID_CORNER)) {
         options.hot_corner = name.to_string();
     }
@@ -437,6 +515,11 @@ unsafe extern "system" fn settings_proc(
         // SAFETY: These are the arguments Windows passed to the window procedure.
         WM_NCDESTROY => return unsafe { dialog_gone(window, message, wparam, lparam) },
         WM_HSCROLL => update_labels(window),
+        WM_DRAWITEM => {
+            // SAFETY: These are the arguments Windows passed to the window procedure.
+            unsafe { draw_swatch(lparam) };
+            return 1;
+        }
         WM_COMMAND => match i32::from(wparam as u16) {
             ID_OK => {
                 if save(window) {
@@ -448,6 +531,7 @@ unsafe extern "system" fn settings_proc(
             ID_CANCEL => unsafe {
                 DestroyWindow(window);
             },
+            ID_COLOR => pick_color(window),
             ID_ABOUT => about::show(window),
             ID_MESSAGES => editor::show(window),
             _ => {}

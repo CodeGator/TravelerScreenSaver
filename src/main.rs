@@ -16,6 +16,7 @@ mod messages;
 mod options;
 mod saver;
 mod settings;
+mod sound;
 mod stream;
 mod upgrade;
 mod win;
