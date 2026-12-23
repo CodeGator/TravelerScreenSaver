@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The screen saver's Windows installer (WiX Toolset v5). Built by
+  tools/build-installer.ps1, which passes Version, Manufacturer, Screensaver
+  and License.
+
+  It installs into System32, which is where Windows looks for the screen
+  savers it lists. It does not change which one is chosen.
+
+  UpgradeCode must never change: it is how Windows recognises a newer version
+  as an upgrade of an installed one.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="CG_Traveler Screen Saver"
+           Manufacturer="$(var.Manufacturer)"
+           Version="$(var.Version)"
+           UpgradeCode="46F270E0-4201-4137-B394-9DBFAB2BCCF7"
+           Scope="perMachine"
+           Compressed="yes">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of CG_Traveler is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <ui:WixUI Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.License)" />
+
+    <StandardDirectory Id="System64Folder">
+      <Component Id="ScreenSaver" Guid="0C42DFE1-7DBD-434B-A585-BD923BC811EE">
+        <File Id="ScreenSaverFile" Source="$(var.Screensaver)" Name="CG_Traveler.scr"
+              KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="CG_Traveler">
+      <ComponentRef Id="ScreenSaver" />
+    </Feature>
+  </Package>
+</Wix>

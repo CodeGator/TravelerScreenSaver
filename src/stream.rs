@@ -68,6 +68,9 @@ const LIVE: f32 = 0.10;
 /// One visible symbol.
 #[derive(Debug, PartialEq)]
 pub struct Cell {
+    /// Which cell of the layer this is, staying with it as it moves.
+    pub row: i64,
+    pub column: i64,
     /// The top left corner, in pixels.
     pub x: f32,
     pub y: f32,
@@ -124,6 +127,8 @@ impl View {
                     glyph = hash(seed, r, column, 3 + turn as u64);
                 }
                 Some(Cell {
+                    row: r,
+                    column,
                     x: (column as f64 * f64::from(cell) + travelled) as f32,
                     y: top + r as f32 * row,
                     glyph: glyph as u32,

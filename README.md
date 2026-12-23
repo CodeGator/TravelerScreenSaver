@@ -2,6 +2,13 @@
 
 A screen saver for Windows inspired by the TV show *Travelers*, written in Rust.
 
+## Install
+
+Download the `.msi` from the
+[latest release](https://github.com/CodeGator/TravelerScreenSaver/releases/latest) and run it,
+then choose **CG_Traveler** in Windows' screen saver settings. The installer is not code-signed,
+so Windows may warn before running it.
+
 ## Build
 
 ```powershell
@@ -51,7 +58,10 @@ An ordinary message, in the chosen color.
 !An alert, brighter.
 !!A critical alert, red and framed.
 A first line|and a second.
+Traveler {ID} is at {LAT} N, {LON} W, {ELEVATION} meters up.
 ```
+
+The words in braces become new random numbers each time.
 
 ## Hot corner
 

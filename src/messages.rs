@@ -23,10 +23,17 @@ impl Level {
     }
 }
 
-/// Time for the symbols to be caught out of the stream and stop.
+/// Time for the stream behind to dim.
 pub const CATCH: f64 = 1.2;
-/// Time a symbol churns before it locks into a letter.
-const CHURN: f64 = 0.6;
+/// Time after that before the first letter is in place.
+const SETTLE: f64 = 0.6;
+/// Time a symbol takes to travel from the stream to its place.
+pub const FLIGHT: f64 = 1.3;
+/// Time a symbol is marked before it leaves the stream.
+pub const LIFT: f64 = 0.35;
+/// How far along the flight translation starts, and ends.
+const TRANSLATING: f64 = 0.45;
+const TRANSLATED: f64 = 0.78;
 /// Time the translated message stays up.
 const HOLD: f64 = 30.0;
 /// Time for letters to turn back into symbols, and then to drift away.
@@ -43,8 +50,15 @@ const LINES: usize = 6;
 
 /// Built in messages, in the same form as a user's own file.
 const BUILT_IN: &str = "
-TRAVELER 3468: PROCEED TO THE RENDEZVOUS AT 2100 HOURS.
-TRAVELER 0115: YOUR HOST HAS A DENTAL APPOINTMENT. KEEP IT.
+PROTOCOL 1: THE MISSION COMES FIRST.
+PROTOCOL 2: NEVER JEOPARDIZE YOUR COVER.
+PROTOCOL 2H: LEAVE THE FUTURE IN THE PAST.
+PROTOCOL 3: DON'T TAKE A LIFE; DON'T SAVE A LIFE, UNLESS OTHERWISE DIRECTED.
+PROTOCOL 4: DO NOT REPRODUCE.
+PROTOCOL 5: IN THE ABSENCE OF DIRECTION, MAINTAIN YOUR HOST'S LIFE.
+PROTOCOL 6: NO INTER-TEAM OR DEEP WEB COMMUNICATION EXCEPT IN EXTREME EMERGENCIES.
+TRAVELER {ID}: PROCEED TO THE RENDEZVOUS AT 2100 HOURS.
+TRAVELER {ID}: YOUR HOST HAS A DENTAL APPOINTMENT. KEEP IT.
 NEW MISSION. RETRIEVE THE PACKAGE FROM LOCKER 214 BEFORE MONDAY.
 MAINTAIN YOUR COVER. ATTEND THE FAMILY DINNER.
 THE DIRECTOR COMMENDS YOUR TEAM. THE TIMELINE IS HOLDING.
@@ -52,14 +66,54 @@ MEDIC: A PATIENT WILL ARRIVE AT 0340. BE READY.
 HISTORIAN UPDATE FOLLOWS. COMMIT IT TO MEMORY.
 ENGINEER: THE REPAIR CANNOT WAIT PAST FRIDAY.
 REMINDER: PROTOCOL 5 REMAINS IN EFFECT.
+T.E.L.L. CONFIRMED //|ELEVATION: {ELEVATION}M //|LAT: {LAT}° N //|LON: {LON}° W
+TRAVELER {ID} // TEAM LEADER //|STATUS: ACTIVE
+!!TRAVELER 001 // STATUS: ROGUE //|PRIORITY: TERMINATE.
 STAND BY FOR FURTHER INSTRUCTIONS.
 !DO NOT BOARD THE 8:15 TRAIN.
 !YOUR COVER MAY BE COMPROMISED. CHANGE YOUR ROUTINE.
-!TRAVELER 3326 IS OVERDUE. REPORT ANY CONTACT.
+!TRAVELER {ID} IS OVERDUE. REPORT ANY CONTACT.
 !POWER FAILURE IN SECTOR 4 IN ONE HOUR. PREPARE.
 !!ABORT THE MISSION. LEAVE THE BUILDING NOW.
-!!PROTOCOL ALPHA. ALL TEAMS CONVERGE IMMEDIATELY.
+!!PROTOCOL ALPHA: TOP PRIORITY. DO WHATEVER IT TAKES TO RESOLVE THE ISSUE AT HAND.
+!!PROTOCOL EPSILON: THREAT TO ARCHIVE DETECTED. INITIATE BACKUP TRANSPORT PROCEDURES.
+!!PROTOCOL OMEGA: THE DIRECTOR WILL NO LONGER BE INTERVENING IN THIS TIMELINE.
+!!DIRECTIVE OVERRIDE: SELF-TERMINATE.
+!MESSENGER SHUTOFF SCRIPT: ACTIVE. INTERRUPT VISUAL CONTACT AFTER 20 SECONDS.
 ";
+
+/// How a messenger may close what they have said.
+const SIGN_OFFS: [&str; 3] = [
+    "MISSION PARAMETERS UPDATED.|END OF MESSAGE",
+    "THE GRAND PLAN CONTINUES.|END OF MESSAGE",
+    "WELCOME TO THE 21ST",
+];
+/// The share of messages and alerts that are closed with one.
+const SIGNED: f32 = 0.5;
+
+/// Puts fresh numbers in place of `{ID}`, `{ELEVATION}`, `{LAT}` and `{LON}`.
+/// Positions are around Seattle, where the show is set.
+fn filled(words: &str, roll: u64) -> String {
+    let pick = |salt: i64| unit(hash(roll, salt, 0, 403));
+    // Traveler 001 is someone in particular, so is never picked.
+    let id = 100 + (pick(0) * 9899.0) as u32;
+    words
+        .replace("{ID}", &format!("{id:04}"))
+        .replace("{ELEVATION}", &format!("{}", 2 + (pick(1) * 158.0) as u32))
+        .replace("{LAT}", &format!("{:.4}", 47.45 + 0.30 * pick(2)))
+        .replace("{LON}", &format!("{:.4}", 122.20 + 0.25 * pick(3)))
+}
+
+/// The message as delivered: with its numbers filled in, and sometimes with a sign off, unless it is critical.
+fn delivered(text: &Text, roll: u64) -> Text {
+    let mut text = text.clone();
+    text.words = filled(&text.words, roll);
+    if text.level != Level::Critical && unit(roll) < SIGNED {
+        let sign_off = SIGN_OFFS[(roll >> 32) as usize % SIGN_OFFS.len()];
+        text.words = format!("{}|{sign_off}", text.words);
+    }
+    text
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Text {
@@ -113,11 +167,17 @@ pub fn wrap(words: &str) -> Vec<String> {
             // Only plain characters can be drawn.
             let word: Vec<char> = word
                 .chars()
-                .map(|c| if c.is_ascii_graphic() { c } else { '?' })
+                .map(|c| {
+                    if c.is_ascii_graphic() || c == '°' {
+                        c
+                    } else {
+                        '?'
+                    }
+                })
                 .map(|c| c.to_ascii_uppercase())
                 .collect();
             for piece in word.chunks(LINE) {
-                if !line.is_empty() && line.len() + 1 + piece.len() > LINE {
+                if !line.is_empty() && line.chars().count() + 1 + piece.len() > LINE {
                     lines.push(std::mem::take(&mut line));
                 }
                 if !line.is_empty() {
@@ -139,6 +199,10 @@ pub enum Shape {
     Symbol(u32),
     Letter(char),
     Blank,
+    /// Still the symbol that was taken from the stream.
+    Source,
+    /// Nothing has been sent for it yet.
+    Waiting,
 }
 
 #[derive(Debug, PartialEq)]
@@ -146,6 +210,9 @@ pub struct Place {
     pub column: usize,
     pub line: usize,
     pub shape: Shape,
+    /// How far it has come from the stream: 0 as it leaves, 1 once it is in
+    /// place, and less than 0 while it is still in the stream.
+    pub travel: f64,
     /// Seconds spent drifting back into the stream.
     pub drifting: f64,
     /// From 0 to 1.
@@ -168,7 +235,11 @@ pub struct Message {
 impl Message {
     pub fn new(text: &Text, id: u64) -> Self {
         let wrapped = wrap(&text.words);
-        let width = wrapped.iter().map(String::len).max().unwrap_or(0);
+        let width = wrapped
+            .iter()
+            .map(|line| line.chars().count())
+            .max()
+            .unwrap_or(0);
         let lines: Vec<Vec<char>> = wrapped
             .iter()
             .map(|line| format!("{line:^width$}").chars().collect())
@@ -189,13 +260,18 @@ impl Message {
         }
     }
 
+    /// Stays with the message, to tell it from the next.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
     pub fn width(&self) -> usize {
         self.lines.first().map_or(0, Vec::len)
     }
 
     /// How long after arriving the translation is complete.
     pub fn translated(&self) -> f64 {
-        CATCH + CHURN + self.level.translation()
+        CATCH + SETTLE + self.level.translation()
     }
 
     /// How long after arriving nothing is left.
@@ -217,30 +293,36 @@ impl Message {
             .iter()
             .enumerate()
             .map(|(i, &order)| {
-                let locks = CATCH + CHURN + self.level.translation() * f64::from(order);
+                let locks = CATCH + SETTLE + self.level.translation() * f64::from(order);
                 let unlocks = undo + UNDO * f64::from(order);
                 let letter = self.lines[i / width][i % width];
                 let symbol = |turn: i64| Shape::Symbol(hash(self.id, i as i64, turn, 401) as u32);
-                let (mut shape, mut flare) = (symbol(0), 0.0);
-                if age >= unlocks {
-                    shape = symbol(1);
-                } else if age >= locks {
-                    shape = match letter {
-                        ' ' => Shape::Blank,
-                        c => Shape::Letter(c),
-                    };
-                    // A short flash as it locks in.
-                    flare = (1.0 - (age - locks) / 0.4).max(0.0) as f32;
-                } else if age >= locks - CHURN {
-                    shape = symbol(2 + (age * 14.0) as i64);
-                    flare = 0.6;
-                }
+                let travel = ((age - locks) / FLIGHT + 1.0).min(1.0);
+                let mut flare = 0.0;
+                let shape = if letter == ' ' {
+                    Shape::Blank
+                } else if age >= unlocks {
+                    symbol(1)
+                } else if travel < -LIFT / FLIGHT {
+                    Shape::Waiting
+                } else if travel < TRANSLATING {
+                    flare = 0.5;
+                    Shape::Source
+                } else if travel < TRANSLATED {
+                    flare = 0.7;
+                    symbol(2 + (age * 16.0) as i64)
+                } else {
+                    // A short flash as it lands.
+                    flare = (1.0 - (age - locks).max(0.0) / 0.4).max(0.0) as f32;
+                    Shape::Letter(letter)
+                };
                 let drifting = (age - unlocks).max(0.0);
-                let opacity = (age / (0.5 * CATCH)).min(1.0 - drifting / DRIFT);
+                let opacity = 1.0 - drifting / DRIFT;
                 Place {
                     column: i % width,
                     line: i / width,
                     shape,
+                    travel,
                     drifting,
                     opacity: opacity.clamp(0.0, 1.0) as f32,
                     flare,
@@ -310,7 +392,9 @@ impl Schedule {
             }
             let id = hash(self.seed, 2, self.sent as i64, 402);
             self.last = choices[id as usize % choices.len()];
-            self.message = Some(Message::new(&self.texts[self.last], id));
+            let roll = hash(self.seed, 3, self.sent as i64, 402);
+            let text = delivered(&self.texts[self.last], roll);
+            self.message = Some(Message::new(&text, id));
             self.start = seconds;
         }
         let start = self.start;
@@ -338,6 +422,48 @@ mod tests {
     }
 
     #[test]
+    fn built_in_messages_fit_whole() {
+        // Even with the longest sign off, nothing is cut short.
+        let plain = |words: &str| {
+            let spaced = words.replace('|', " ").to_uppercase();
+            spaced.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        for text in parse(BUILT_IN) {
+            for sign_off in SIGN_OFFS {
+                let words = format!("{}|{sign_off}", filled(&text.words, 1));
+                assert_eq!(plain(&wrap(&words).join(" ")), plain(&words));
+            }
+        }
+    }
+
+    #[test]
+    fn numbers_change_from_one_message_to_the_next() {
+        let template = "{ID} {ELEVATION} {LAT} {LON}";
+        let (first, second) = (filled(template, 1), filled(template, 2));
+        assert_ne!(first, second);
+        for roll in 0..500 {
+            let text = filled(template, roll);
+            let n: Vec<f64> = text.split(' ').map(|n| n.parse().unwrap()).collect();
+            assert!((100.0..=9999.0).contains(&n[0]), "{text}");
+            assert!((2.0..160.0).contains(&n[1]), "{text}");
+            assert!((47.45..=47.75).contains(&n[2]), "{text}");
+            assert!((122.20..=122.45).contains(&n[3]), "{text}");
+        }
+    }
+
+    #[test]
+    fn some_messages_are_signed_off() {
+        let signed = |line: &str| {
+            let text = &parse(line)[0];
+            (0..1000)
+                .filter(|&i| delivered(text, hash(1, i, 0, 0)) != *text)
+                .count()
+        };
+        assert!((400..600).contains(&signed("hello")));
+        assert_eq!(signed("!!run"), 0);
+    }
+
+    #[test]
     fn wraps_into_capitals() {
         let lines = wrap("one two three four five six seven eight|nine caf\u{e9}");
         assert_eq!(
@@ -355,7 +481,8 @@ mod tests {
             .map(|p| match p.shape {
                 Shape::Letter(c) => c,
                 Shape::Blank => ' ',
-                Shape::Symbol(_) => '*',
+                Shape::Symbol(_) | Shape::Source => '*',
+                Shape::Waiting => '.',
             })
             .collect()
     }
@@ -364,16 +491,17 @@ mod tests {
     fn translates_gradually_then_goes_back() {
         let text = &parse("Meet at dawn")[0];
         let message = Message::new(text, 7);
-        assert_eq!(read(&message, 0.5), "************");
-        let halfway = read(&message, CATCH + CHURN + 2.5);
-        let done = halfway.chars().filter(|&c| c != '*').count();
-        assert!((4..9).contains(&done), "{halfway}");
+        assert_eq!(read(&message, 0.1), ".... .. ....");
+        assert!(read(&message, 2.0).contains('*'));
+        let halfway = read(&message, CATCH + SETTLE + 2.5);
+        let done = halfway.chars().filter(|c| c.is_ascii_alphabetic()).count();
+        assert!((3..9).contains(&done), "{halfway}");
         assert_eq!(read(&message, message.translated() + 0.1), "MEET AT DAWN");
         assert_eq!(
             read(&message, message.translated() + HOLD - 0.1),
             "MEET AT DAWN"
         );
-        assert_eq!(read(&message, message.duration() - DRIFT), "************");
+        assert_eq!(read(&message, message.duration() - DRIFT), "**** ** ****");
         assert!(
             message
                 .places(message.duration())

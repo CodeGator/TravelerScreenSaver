@@ -6,8 +6,9 @@ use crate::dissolve::{self, MAX_ROWS, TRAIL, Tear, WAITING};
 use crate::glitch;
 use crate::messages::{self, Level, Message, Schedule, Shape};
 use crate::options::Options;
-use crate::stream::{CELL_WIDTH, LAYERS, ROW_HEIGHT, View, hash, row_top};
+use crate::stream::{CELL_WIDTH, LAYERS, ROW_HEIGHT, View, hash, row_top, unit};
 use bytemuck::{Pod, Zeroable};
+use std::collections::HashSet;
 
 /// Colors are written as they are, with no gamma conversion, so that the
 /// captured desktop looks exactly as it did.
@@ -52,6 +53,17 @@ struct Symbol {
     uv: [f32; 4],
     core: [f32; 4],
     halo: [f32; 4],
+}
+
+/// A symbol taken from the stream to make a letter.
+#[derive(Clone, Copy)]
+struct Pull {
+    /// Its cell in the front layer.
+    row: i64,
+    column: i64,
+    glyph: u32,
+    /// Where it was as it left.
+    from: [f32; 2],
 }
 
 /// A picture in memory: rows of blue, green, red, alpha, top row first.
@@ -273,6 +285,10 @@ pub struct Scene {
     has_desktop: bool,
     /// Only one screen carries the messages.
     schedule: Option<Schedule>,
+    /// What has been pulled for each place of the message with this number.
+    pulls: (u64, Vec<Option<Pull>>),
+    /// The front cells that are gone from the stream, leaving holes.
+    taken: HashSet<(i64, i64)>,
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     symbols: Vec<Symbol>,
@@ -346,6 +362,8 @@ impl Scene {
             seed,
             has_desktop: desktop.is_some(),
             schedule: None,
+            pulls: (0, Vec::new()),
+            taken: HashSet::new(),
             uniform,
             bind_group,
             symbols: Vec::new(),
@@ -572,33 +590,97 @@ impl Scene {
             }
         }
 
-        for place in message.places(age) {
+        let places = message.places(age);
+        if self.pulls.0 != message.id() || self.pulls.1.len() != places.len() {
+            self.pulls = (message.id(), vec![None; places.len()]);
+        }
+        // Forget the holes that have drifted off the screen.
+        let advance = self.symbol * CELL_WIDTH;
+        let travelled = (seconds * f64::from(self.speed)) as f32;
+        let width = self.width as f32;
+        self.taken
+            .retain(|&(_, column)| column as f32 * advance + travelled <= width);
+        let avoid = [top - row, top + block[1] + 0.5 * row];
+
+        for (i, place) in places.into_iter().enumerate() {
+            let goal = [
+                left + (place.column as f32 + 0.5) * cell,
+                top + place.line as f32 * row + 0.5 * self.symbol,
+            ];
+            let gone = place.drifting > 0.0;
+            if !gone && !matches!(place.shape, Shape::Blank | Shape::Waiting) {
+                if self.pulls.1[i].is_none() {
+                    self.pulls.1[i] = self.pull(message.id(), i, seconds, place.travel, avoid);
+                }
+                if let Some(pull) = self.pulls.1[i]
+                    && place.travel >= 0.0
+                {
+                    self.taken.insert((pull.row, pull.column));
+                }
+            }
+            let pull = self.pulls.1[i].filter(|_| !gone && place.travel < 1.0);
+
             // Symbols are smaller than letters, to fit the narrow places.
             let (uv, mut height) = match place.shape {
                 Shape::Symbol(pick) => (tile_of(front, pick % glyphs), 0.74 * size),
                 Shape::Letter(letter) => (extra_tile(atlas::letter_index(letter)), size),
-                Shape::Blank => continue,
+                Shape::Source => match pull {
+                    Some(pull) => (tile_of(front, pull.glyph % glyphs), 0.74 * size),
+                    None => continue,
+                },
+                Shape::Blank | Shape::Waiting => continue,
             };
-            // They arrive at full size, moving with the stream, and brake.
-            let arriving = (1.0 - age / messages::CATCH).max(0.0) as f32;
-            height += (self.symbol - height).max(0.0) * arriving;
-            let slide = -arriving * arriving * 0.5 * self.speed * messages::CATCH as f32;
             // On the way out they pick up speed again.
             let drift = self.speed * (place.drifting + 1.5 * place.drifting.powi(2)) as f32;
-            let center_x = left + (place.column as f32 + 0.5) * cell + slide + drift;
-            let center_y = top + place.line as f32 * row + 0.5 * self.symbol;
-            let quad = height * atlas::TILE as f32 / atlas::GLYPH as f32;
             let core = core.map(|c| c + (1.0 - c) * 0.7 * place.flare);
             let mut opacity = place.opacity * fade;
             if message.level != Level::Message {
                 opacity *= pulse + (1.0 - pulse) * place.flare;
             }
-            self.symbols.push(Symbol {
-                rect: [center_x - quad / 2.0, center_y - quad / 2.0, quad, quad],
-                uv,
-                core: [core[0], core[1], core[2], opacity],
-                halo: [halo[0], halo[1], halo[2], 0.0],
-            });
+
+            // In flight, it follows a curve from the stream, with a faint
+            // trail behind it.
+            let echoes: &[(f64, f32)] = if pull.is_some() && place.travel > 0.0 {
+                &[(0.14, 0.18), (0.07, 0.35), (0.0, 1.0)]
+            } else {
+                &[(0.0, 1.0)]
+            };
+            let settled = height;
+            for &(behind, strength) in echoes {
+                let mut center = [goal[0] + drift, goal[1]];
+                if let Some(pull) = pull {
+                    if place.travel < 0.0 {
+                        // Marked, and still moving with the stream.
+                        let waits = (-place.travel * messages::FLIGHT) as f32;
+                        center = [pull.from[0] - self.speed * waits, pull.from[1]];
+                        height = self.symbol;
+                        opacity = fade * (1.0 - waits / messages::LIFT as f32).clamp(0.0, 1.0);
+                    } else {
+                        let along = (place.travel - behind).max(0.0) as f32;
+                        let eased = along * along * (3.0 - 2.0 * along);
+                        let [dx, dy] = [goal[0] - pull.from[0], goal[1] - pull.from[1]];
+                        // Bowed to one side or the other.
+                        let side = if (pull.column + pull.row) % 2 == 0 {
+                            0.18
+                        } else {
+                            -0.18
+                        };
+                        let bow = side * (std::f32::consts::PI * eased).sin();
+                        center = [
+                            pull.from[0] + dx * eased - dy * bow,
+                            pull.from[1] + dy * eased + dx * bow,
+                        ];
+                        height = self.symbol + (settled - self.symbol) * eased;
+                    }
+                }
+                let quad = height * atlas::TILE as f32 / atlas::GLYPH as f32;
+                self.symbols.push(Symbol {
+                    rect: [center[0] - quad / 2.0, center[1] - quad / 2.0, quad, quad],
+                    uv,
+                    core: [core[0], core[1], core[2], opacity * strength],
+                    halo: [halo[0], halo[1], halo[2], 0.0],
+                });
+            }
         }
 
         // Acknowledge it.
@@ -623,6 +705,51 @@ impl Scene {
                 });
             }
         }
+    }
+
+    /// Chooses a symbol of the front layer, somewhere away from the message,
+    /// for one place in it.
+    fn pull(
+        &self,
+        id: u64,
+        place: usize,
+        seconds: f64,
+        travel: f64,
+        avoid: [f32; 2],
+    ) -> Option<Pull> {
+        let roll = hash(id, place as i64, 0, 404);
+        let (width, height) = (self.width as f32, self.height as f32);
+        // How long until it leaves; less than 0 if it already has.
+        let wait = (-travel * messages::FLIGHT) as f32;
+        let aim = [
+            width * (0.08 + 0.84 * unit(roll)),
+            height * (0.06 + 0.88 * unit(roll >> 16)),
+        ];
+        let size = self.symbol;
+        let view = View {
+            width,
+            height,
+            symbol: size,
+            speed: self.speed,
+            seconds,
+            seed: self.seed,
+        };
+        let distance = |x: f32, y: f32| (x - aim[0]).powi(2) + (y - aim[1]).powi(2);
+        view.cells(LAYERS.len() - 1)
+            .filter(|c| !(avoid[0]..avoid[1]).contains(&c.y))
+            .filter(|c| !self.taken.contains(&(c.row, c.column)))
+            .map(|c| {
+                let center = [c.x + 0.5 * size + self.speed * wait, c.y + 0.5 * size];
+                (c, center)
+            })
+            .filter(|(_, at)| (0.0..width).contains(&at[0]) && (0.0..height).contains(&at[1]))
+            .min_by(|(_, a), (_, b)| distance(a[0], a[1]).total_cmp(&distance(b[0], b[1])))
+            .map(|(c, from)| Pull {
+                row: c.row,
+                column: c.column,
+                glyph: c.glyph,
+                from,
+            })
     }
 
     fn collect_symbols(&mut self, glyphs: u32, seconds: f64, progress: f32) {
@@ -651,6 +778,10 @@ impl Scene {
             halo[1] *= 0.85 - 0.5 * far;
 
             for cell in view.cells(depth) {
+                let front = depth == LAYERS.len() - 1;
+                if front && self.taken.contains(&(cell.row, cell.column)) {
+                    continue;
+                }
                 let middle = cell.y + 0.5 * size;
                 let lag = layer.lag * self.symbol;
                 let shown = self.shown(cell.x + lag, middle, progress);
@@ -1044,6 +1175,11 @@ mod tests {
                 "critical",
                 "!!Abort the mission. Leave the building now.",
                 5.1,
+            ),
+            (
+                "readout",
+                "T.E.L.L. CONFIRMED //|ELEVATION: 42M //|LAT: 47.6062° N //|LON: 122.3321° W",
+                12.0,
             ),
         ] {
             let text = &messages::parse(line)[0];

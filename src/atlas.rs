@@ -17,12 +17,14 @@ pub const COLUMNS: usize = 16;
 pub const ROWS_PER_LAYER: usize = 4;
 pub const WIDTH: usize = TILE * COLUMNS;
 /// Below the symbols: the message lettering, then two blocks.
-const LETTER_ROWS: usize = 6;
+const LETTER_ROWS: usize = 7;
 const FIRST_LETTER_ROW: usize = LAYERS.len() * ROWS_PER_LAYER;
 pub const HEIGHT: usize = TILE * (FIRST_LETTER_ROW + LETTER_ROWS);
 /// Tiles for a soft edged block and a solid one.
 pub const SOFT_BLOCK: usize = 94;
 pub const SOLID_BLOCK: usize = 95;
+/// The one letter outside ASCII, for map coordinates.
+const DEGREE: usize = 96;
 /// The height of a capital letter, on the same scale as `GLYPH`.
 const CAPITAL: usize = 52;
 pub const MIPS: u32 = 4;
@@ -45,8 +47,11 @@ pub fn extra_tile(index: usize) -> (usize, usize) {
     (index % COLUMNS, FIRST_LETTER_ROW + index / COLUMNS)
 }
 
-/// The tile of a printable ASCII character.
+/// The tile of a printable ASCII character, or the degree sign.
 pub fn letter_index(letter: char) -> usize {
+    if letter == '°' {
+        return DEGREE;
+    }
     (letter as usize)
         .saturating_sub('!' as usize)
         .min(SOFT_BLOCK - 1)
@@ -77,10 +82,7 @@ fn add_letters(pixels: &mut [u8], font: &fontdue::Font) {
     let capital = font.metrics('H', 100.0).height.max(1);
     let px = 100.0 * CAPITAL as f32 / capital as f32;
     let baseline = (TILE + CAPITAL) as i32 / 2;
-    for letter in '!'..='~' {
-        if letter_index(letter) != letter as usize - '!' as usize {
-            continue;
-        }
+    for letter in ('!'..='~').chain(['°']) {
         let (metrics, coverage) = font.rasterize(letter, px);
         let left = (TILE as f32 - metrics.advance_width) / 2.0;
         let left = left as i32 + metrics.xmin;

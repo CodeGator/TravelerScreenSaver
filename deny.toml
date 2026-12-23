@@ -1,0 +1,28 @@
+# What the dependencies may be, checked by `cargo deny` on every pull request and
+# once a week (.github/workflows/check.yml).
+
+[graph]
+all-features = true
+
+[advisories]
+# A crate that is no longer looked after fails the check only if we ask for it
+# ourselves; one that comes with another crate is that crate's to replace.
+unmaintained = "workspace"
+yanked = "deny"
+ignore = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+[licenses]
+# Only licenses that may be part of a program released under MIT. Add one only
+# after checking that.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+]

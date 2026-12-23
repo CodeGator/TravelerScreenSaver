@@ -1,6 +1,6 @@
 [package]
 name = "cg_traveler"
-version = "2021.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "A Travelers-inspired screen saver for Windows."
 license = "MIT"
