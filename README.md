@@ -27,6 +27,7 @@ Copy `CG_Traveler.scr` somewhere permanent, then right click it and choose
 | `src/stream.rs` | The layers of data: depth, speed and gaps |
 | `src/backchannel.rs` | The return traffic and the opening handshake |
 | `src/glitch.rs` | Startup interference and the collapse on exit |
+| `src/about.rs` | The About window |
 | `src/messages.rs` | Messages from the future: text, timing and translation |
 | `src/hotspot.rs` | The hot corner watcher |
 | `src/dissolve.rs` | The opening tear across the desktop |
@@ -34,10 +35,9 @@ Copy `CG_Traveler.scr` somewhere permanent, then right click it and choose
 | `src/atlas.rs` | The symbols and their glow |
 | `src/capture.rs` | The picture of the desktop used by the dissolve |
 | `src/saver.rs` | Windows, timer and input |
-| `src/settings.rs` | Settings and About dialogs |
+| `src/settings.rs` | The Settings dialog |
 | `src/options.rs` | Settings stored in the registry |
-| `fonts/` | The Travelers font |
-| `screenshots/` | Reference pictures |
+| `fonts/`, `assets/` | The Travelers font and the About icon |
 | `csharp/` | The original C# version, no longer developed |
 
 ## Messages
@@ -60,3 +60,16 @@ Choose a corner in Settings and press OK. A small background process
 (`/w`) then watches the mouse, and is added to your Run key so that it starts
 when you sign in. Choosing "Off" removes it. Starting the screen saver this way
 does not lock the computer.
+
+## Acknowledgements
+
+- The symbols are the Travelers font by Mars Traveler, from
+  [this thread on The RPF](https://www.therpf.com/forums/threads/travelers-font.299039/).
+  Traveler Font Copyright (c) 2019 by Mars Traveler. All rights reserved.
+- The original C# version of this screen saver started from Frank McCown's
+  article on
+  [writing a screen saver in .NET](https://sites.harding.edu/fmccown/screensaver/screensaver.html).
+
+## License
+
+MIT; see [LICENSE](LICENSE). The Traveler font is not covered by it.

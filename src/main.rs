@@ -1,6 +1,7 @@
 // A screen saver has no console window.
 #![windows_subsystem = "windows"]
 
+mod about;
 mod args;
 mod atlas;
 mod backchannel;

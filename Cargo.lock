@@ -90,6 +90,7 @@ name = "cg_traveler"
 version = "2021.1.0"
 dependencies = [
  "bytemuck",
+ "flate2",
  "fontdue",
  "png",
  "pollster",

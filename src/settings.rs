@@ -1,5 +1,6 @@
-//! The settings and About dialogs, laid out like the C# forms.
+//! The settings dialog, and the helpers it shares with the About window.
 
+use crate::about;
 use crate::colors::COLORS;
 use crate::hotspot;
 use crate::options::{CORNERS, HOT_SECONDS, Options, SCROLL_SPEEDS, SYMBOL_SIZES};
@@ -10,8 +11,6 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: &str = "CG_Traveler_Dialog";
@@ -40,11 +39,11 @@ thread_local! {
 }
 
 /// Scales a 96 DPI measurement to the system DPI.
-fn scale(value: i32) -> i32 {
+pub(crate) fn scale(value: i32) -> i32 {
     value * unsafe { GetDpiForSystem() } as i32 / 96
 }
 
-fn make_font(points: f32, weight: u32, italic: bool) -> HFONT {
+pub(crate) fn make_font(points: f32, weight: u32, italic: bool) -> HFONT {
     let face = wide("Segoe UI");
     unsafe {
         CreateFontW(
@@ -66,7 +65,7 @@ fn make_font(points: f32, weight: u32, italic: bool) -> HFONT {
     }
 }
 
-fn child(
+pub(crate) fn child(
     parent: HWND,
     class: &str,
     text: &str,
@@ -202,7 +201,13 @@ fn update_labels(dialog: HWND) {
 }
 
 /// Creates a fixed size dialog, centered over its owner or the screen.
-fn dialog(title: &str, owner: HWND, width: i32, height: i32, procedure: WNDPROC) -> HWND {
+pub(crate) fn dialog(
+    title: &str,
+    owner: HWND,
+    width: i32,
+    height: i32,
+    procedure: WNDPROC,
+) -> HWND {
     let (class, title) = (wide(&format!("{CLASS}{width}")), wide(title));
     let style = WS_CAPTION | WS_SYSMENU;
     unsafe {
@@ -251,7 +256,7 @@ fn dialog(title: &str, owner: HWND, width: i32, height: i32, procedure: WNDPROC)
 }
 
 /// Handles messages until the dialog is destroyed.
-fn run_dialog(window: HWND) {
+pub(crate) fn run_dialog(window: HWND) {
     unsafe {
         ShowWindow(window, SW_SHOW);
         let mut message = MSG::default();
@@ -386,120 +391,8 @@ unsafe extern "system" fn settings_proc(
             ID_CANCEL => unsafe {
                 DestroyWindow(window);
             },
-            ID_ABOUT => about(window),
+            ID_ABOUT => about::show(window),
             _ => {}
-        },
-        _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
-    }
-    0
-}
-
-fn label_with_font(parent: HWND, text: &str, style: u32, font: HFONT, bounds: [i32; 4]) {
-    let label = child(parent, "STATIC", text, style, -1, bounds);
-    unsafe { SendMessageW(label, WM_SETFONT, font as WPARAM, 1) };
-}
-
-fn link(parent: HWND, url: &str, bounds: [i32; 4]) {
-    child(
-        parent,
-        "SysLink",
-        &format!("<a>{url}</a>"),
-        WS_TABSTOP,
-        -1,
-        bounds,
-    );
-}
-
-fn about(owner: HWND) {
-    // Act as a modal dialog.
-    unsafe { EnableWindow(owner, FALSE) };
-    let window = dialog(&format!("About {TITLE}"), owner, 522, 286, Some(about_proc));
-
-    const SS_CENTER: u32 = 1;
-    let heading = make_font(15.25, FW_SEMIBOLD, false);
-    label_with_font(window, TITLE, SS_CENTER, heading, [12, 18, 498, 35]);
-    let italic = make_font(9.75, FW_NORMAL, true);
-    let copyright = "Copyright (c) 2005 - 2021 by CodeGator. All rights reserved.";
-    label_with_font(window, copyright, 0, italic, [12, 55, 498, 23]);
-
-    child(window, "STATIC", "Traveler Font:", 0, -1, [12, 91, 90, 20]);
-    link(
-        window,
-        "https://www.therpf.com/forums/threads/travelers-font.299039/",
-        [104, 91, 410, 20],
-    );
-    let small = make_font(8.25, FW_NORMAL, true);
-    let credit = "Traveler Font Copyright (c) 2019 by Mars Traveler. All rights reserved.";
-    label_with_font(window, credit, 0, small, [12, 120, 463, 20]);
-    child(window, "STATIC", "Code:", 0, -1, [12, 157, 90, 20]);
-    link(
-        window,
-        "http://github.com/codegator/cg.traveler",
-        [104, 157, 410, 20],
-    );
-    child(
-        window,
-        "STATIC",
-        ".NET Screen Saver:",
-        0,
-        -1,
-        [12, 195, 122, 20],
-    );
-    link(
-        window,
-        "https://sites.harding.edu/fmccown/screensaver/screensaver.html",
-        [135, 195, 385, 20],
-    );
-
-    button(
-        window,
-        "OK",
-        BS_DEFPUSHBUTTON as u32,
-        ID_OK,
-        [428, 241, 82, 28],
-    );
-    run_dialog(window);
-
-    unsafe {
-        DeleteObject(heading);
-        DeleteObject(italic);
-        DeleteObject(small);
-    }
-}
-
-fn close_about(window: HWND) {
-    unsafe {
-        // Re-enable the owner first so that it gets the focus back.
-        let owner = GetWindow(window, GW_OWNER);
-        EnableWindow(owner, TRUE);
-        DestroyWindow(window);
-    }
-}
-
-unsafe extern "system" fn about_proc(
-    window: HWND,
-    message: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    match message {
-        WM_COMMAND if matches!(i32::from(wparam as u16), ID_OK | ID_CANCEL) => close_about(window),
-        WM_CLOSE => close_about(window),
-        WM_NOTIFY => unsafe {
-            let header = &*(lparam as *const NMHDR);
-            if header.code == NM_CLICK || header.code == NM_RETURN {
-                let link = &*(lparam as *const NMLINK);
-                // The link text is the address itself.
-                let mut text = [0u16; 256];
-                GetWindowTextW(link.hdr.hwndFrom, text.as_mut_ptr(), text.len() as i32);
-                let text = String::from_utf16_lossy(&text);
-                let url = text
-                    .trim_end_matches('\0')
-                    .trim_start_matches("<a>")
-                    .trim_end_matches("</a>");
-                let (verb, url) = (wide("open"), wide(url));
-                ShellExecuteW(window, verb.as_ptr(), url.as_ptr(), null(), null(), SW_SHOW);
-            }
         },
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
