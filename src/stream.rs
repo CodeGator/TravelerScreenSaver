@@ -65,6 +65,14 @@ const GAP_RUN: f32 = 5.0;
 /// The share of cells whose symbol keeps changing.
 const LIVE: f32 = 0.10;
 
+/// The share of symbols that drop out on their way across, and how many cell
+/// widths they take to fade.
+const DROPOUTS: f32 = 0.4;
+const DROP_FADE: f32 = 1.0;
+/// The share of empty places that get a symbol partway across, which then
+/// stays. It appears over the same distance that a dropout fades.
+const FILL_INS: f32 = 0.3;
+
 /// One visible symbol.
 #[derive(Debug, PartialEq)]
 pub struct Cell {
@@ -116,7 +124,8 @@ impl View {
 
         (0..rows).flat_map(move |r| {
             (first..=last).filter_map(move |column| {
-                if is_gap(seed, r, column, layer.gaps) {
+                let empty = is_gap(seed, r, column, layer.gaps);
+                if empty && unit(hash(seed, r, column, 10)) >= FILL_INS {
                     return None;
                 }
                 let own = hash(seed, r, column, 1);
@@ -126,13 +135,27 @@ impl View {
                     let turn = (self.seconds / period) as i64;
                     glyph = hash(seed, r, column, 3 + turn as u64);
                 }
+                let x = (column as f64 * f64::from(cell) + travelled) as f32;
+                // Some symbols fade out partway across the screen.
+                let mut brightness = 0.62 + 0.38 * unit(own >> 40);
+                let at = self.width * (0.1 + 0.85 * unit(own >> 8));
+                let passed = ((x - at) / (DROP_FADE * cell)).clamp(0.0, 1.0);
+                if empty {
+                    // A symbol turns up in a place that was empty.
+                    brightness *= passed;
+                } else if unit(hash(seed, r, column, 9)) < DROPOUTS {
+                    brightness *= 1.0 - passed;
+                }
+                if brightness <= 0.0 {
+                    return None;
+                }
                 Some(Cell {
                     row: r,
                     column,
-                    x: (column as f64 * f64::from(cell) + travelled) as f32,
+                    x,
                     y: top + r as f32 * row,
                     glyph: glyph as u32,
-                    brightness: 0.62 + 0.38 * unit(own >> 40),
+                    brightness,
                 })
             })
         })
@@ -222,6 +245,21 @@ mod tests {
                 .count();
             let share = gaps as f32 / total as f32;
             assert!((share - layer.gaps).abs() < 0.1, "{share} {}", layer.gaps);
+        }
+    }
+
+    #[test]
+    fn some_symbols_drop_out_as_they_cross() {
+        for depth in 0..LAYERS.len() {
+            let cells: Vec<Cell> = view(1_000.0).cells(depth).collect();
+            // Fewer cells survive on the right than on the left.
+            let count = |lo: f32, hi: f32| {
+                cells
+                    .iter()
+                    .filter(|c| (lo..hi).contains(&(c.x / 1920.0)))
+                    .count()
+            };
+            assert!(count(0.85, 1.0) < count(0.0, 0.15), "layer {depth}");
         }
     }
 
