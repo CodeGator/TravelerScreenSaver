@@ -1,5 +1,4 @@
-//! The user's settings, kept as JSON in the registry. The key, value name and
-//! JSON layout match the C# version, so existing settings carry over.
+//! The user's settings, kept as JSON in the registry.
 
 use crate::win::wide;
 use serde::{Deserialize, Serialize};
@@ -9,27 +8,25 @@ use windows_sys::Win32::System::Registry::*;
 const KEY: &str = r"SOFTWARE\CodeGator\CG_Traveler";
 const VALUE: &str = "AppOptions";
 
-pub const FONT_FAMILY: &str = "MarsVoyager Travelers";
-pub const FONT_SIZES: std::ops::RangeInclusive<i32> = 10..=200;
-pub const SPEEDS: std::ops::RangeInclusive<i32> = 500..=5000;
+pub const SYMBOL_SIZES: std::ops::RangeInclusive<i32> = 20..=100;
+pub const SCROLL_SPEEDS: std::ops::RangeInclusive<i32> = 10..=300;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Options {
-    pub font_size: i32,
-    pub font_family: String,
+    /// The height of a front symbol, in pixels on a 1440 pixel high screen.
+    pub symbol_size: i32,
     pub glow_color: String,
-    /// Milliseconds between updates.
-    pub speed: i32,
+    /// How fast the front layer glides, in the same pixels per second.
+    pub scroll_speed: i32,
 }
 
 impl Default for Options {
     fn default() -> Self {
         Self {
-            font_size: 60,
-            font_family: FONT_FAMILY.to_string(),
+            symbol_size: 44,
             glow_color: "Orange".to_string(),
-            speed: 1000,
+            scroll_speed: 70,
         }
     }
 }
@@ -38,10 +35,12 @@ impl Options {
     /// Reads JSON, falling back to the defaults for anything unusable.
     pub fn from_json(json: &str) -> Self {
         let mut options: Self = serde_json::from_str(json).unwrap_or_default();
-        options.font_size = options
-            .font_size
-            .clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
-        options.speed = options.speed.clamp(*SPEEDS.start(), *SPEEDS.end());
+        options.symbol_size = options
+            .symbol_size
+            .clamp(*SYMBOL_SIZES.start(), *SYMBOL_SIZES.end());
+        options.scroll_speed = options
+            .scroll_speed
+            .clamp(*SCROLL_SPEEDS.start(), *SCROLL_SPEEDS.end());
         options
     }
 
@@ -109,20 +108,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_what_the_csharp_version_wrote() {
-        let json = r#"{"FontSize":72,"FontFamily":"MarsVoyager Travelers","GlowColor":"Lime","Speed":1500}"#;
+    fn round_trips() {
+        let json = r#"{"SymbolSize":48,"GlowColor":"Lime","ScrollSpeed":90}"#;
         let options = Options::from_json(json);
-        assert_eq!(options.font_size, 72);
-        assert_eq!(options.glow_color, "Lime");
-        assert_eq!(options.speed, 1500);
+        assert_eq!((options.symbol_size, options.scroll_speed), (48, 90));
         assert_eq!(serde_json::to_string(&options).unwrap(), json);
     }
 
     #[test]
-    fn survives_bad_values() {
+    fn survives_bad_and_old_values() {
         assert_eq!(Options::from_json(""), Options::default());
         assert_eq!(Options::from_json("not json"), Options::default());
-        let options = Options::from_json(r#"{"FontSize":0,"Speed":1}"#);
-        assert_eq!((options.font_size, options.speed), (10, 500));
+        let old = r#"{"FontSize":60,"GlowColor":"Orange","Speed":1000}"#;
+        assert_eq!(Options::from_json(old), Options::default());
+        let options = Options::from_json(r#"{"SymbolSize":0,"ScrollSpeed":9999}"#);
+        assert_eq!((options.symbol_size, options.scroll_speed), (20, 300));
     }
 }

@@ -141,3 +141,23 @@ pub const COLORS: &[(&str, u32)] = &[
     ("Yellow", 0xFFFFFF00),
     ("YellowGreen", 0xFF9ACD32),
 ];
+
+/// Looks a color up by name, falling back to orange.
+pub fn argb(name: &str) -> u32 {
+    COLORS
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map_or(0xFFFF_A500, |&(_, argb)| argb)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_the_dotnet_color_names() {
+        assert_eq!(argb("Orange"), 0xFFFF_A500);
+        assert_eq!(argb("Lime"), 0xFF00_FF00);
+        assert_eq!(argb("nonsense"), argb("Orange"));
+    }
+}

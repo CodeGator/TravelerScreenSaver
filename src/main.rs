@@ -2,19 +2,20 @@
 #![windows_subsystem = "windows"]
 
 mod args;
+mod atlas;
+mod capture;
 mod colors;
-mod effect;
+mod dissolve;
+mod gpu;
 mod options;
-mod render;
 mod saver;
 mod settings;
+mod stream;
 mod win;
 
 use args::Mode;
 use options::Options;
-use windows_sys::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_SYSTEM_AWARE, SetProcessDpiAwarenessContext,
-};
+use windows_sys::Win32::UI::HiDpi::*;
 
 fn main() {
     std::panic::set_hook(Box::new(|info| {
@@ -30,10 +31,14 @@ fn main() {
         Err(message) => return win::error_box(&message),
     };
 
-    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE) };
-    if let Err(message) = render::startup() {
-        return win::error_box(&message);
-    }
+    // The saver needs true pixel sizes on every monitor, both to cover them
+    // and to picture them. The dialogs are only laid out for one scale.
+    let awareness = if mode == Mode::Settings {
+        DPI_AWARENESS_CONTEXT_SYSTEM_AWARE
+    } else {
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+    };
+    unsafe { SetProcessDpiAwarenessContext(awareness) };
 
     let options = Options::load();
     match mode {

@@ -1,78 +1,108 @@
 //! The screen saver windows: one per monitor, or one inside the preview box.
 
-use crate::effect::{Layer, Rng, blank_layer, tick};
+use crate::capture;
+use crate::colors;
+use crate::dissolve;
+use crate::gpu::{FORMAT, Gpu, Picture, Scene};
 use crate::options::Options;
-use crate::render::{Graphics, Renderer};
 use crate::win::{error_box, instance, wide};
+use raw_window_handle::{
+    RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle,
+};
+use std::num::NonZeroIsize;
 use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: &str = "CG_Traveler";
+/// Mouse movement, in pixels, that is taken to be on purpose.
+const NUDGE: i32 = 8;
 
-struct State {
-    renderer: Renderer,
-    back: Layer,
-    front: Layer,
-    rng: Rng,
-    preview: bool,
-    mouse: Option<(i32, i32)>,
+/// One window and what is drawn in it.
+struct Display {
+    window: HWND,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    scene: Scene,
 }
 
-impl State {
-    fn new(options: &Options, width: i32, height: i32, preview: bool) -> Result<Self, String> {
-        let renderer = Renderer::new(options, width, height)?;
-        let layer = blank_layer(renderer.line_count(), renderer.line_length);
+impl Display {
+    fn new(
+        gpu: &Gpu,
+        options: &Options,
+        window: HWND,
+        desktop: Option<&Picture>,
+        index: usize,
+    ) -> Result<Self, String> {
+        let mut client = RECT::default();
+        unsafe { GetClientRect(window, &mut client) };
+        let size = (client.right.max(1) as u32, client.bottom.max(1) as u32);
+
+        let mut handle = Win32WindowHandle::new(
+            NonZeroIsize::new(window as isize).ok_or("There is no window.")?,
+        );
+        handle.hinstance = NonZeroIsize::new(instance() as isize);
+        // SAFETY: the windows outlive their surfaces; `play` drops the
+        // displays before it returns and nothing destroys them earlier.
+        let surface = unsafe {
+            gpu.instance
+                .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+                    raw_display_handle: Some(
+                        RawDisplayHandle::Windows(WindowsDisplayHandle::new()),
+                    ),
+                    raw_window_handle: RawWindowHandle::Win32(handle),
+                })
+        }
+        .map_err(|e| format!("The window cannot be drawn on: {e}"))?;
+
+        let mut config = surface
+            .get_default_config(&gpu.adapter, size.0, size.1)
+            .ok_or("The graphics adapter cannot draw to this window.")?;
+        config.format = FORMAT;
+        // Waiting on one screen's refresh is enough to pace them all.
+        config.present_mode = if index == 0 {
+            wgpu::PresentMode::AutoVsync
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
+        surface.configure(&gpu.device, &config);
+
+        let color = colors::argb(&options.glow_color);
+        let seed = Instant::now().elapsed().as_nanos() as u64 + clock_seed() + index as u64;
+        let scene = Scene::new(gpu, options, color, size, desktop, seed);
         Ok(Self {
-            back: layer.clone(),
-            front: layer,
-            renderer,
-            rng: Rng::new(),
-            preview,
-            mouse: None,
+            window,
+            surface,
+            config,
+            scene,
         })
     }
 
-    fn advance(&mut self) {
-        tick(&mut self.back, &mut self.rng);
-        tick(&mut self.front, &mut self.rng);
-    }
-
-    /// Draws off screen first, then copies to the window, to avoid flicker.
-    unsafe fn paint(&self, window: HWND) {
-        unsafe {
-            let mut paint = PAINTSTRUCT::default();
-            let screen = BeginPaint(window, &mut paint);
-            let mut client = RECT::default();
-            GetClientRect(window, &mut client);
-
-            let memory = CreateCompatibleDC(screen);
-            let bitmap = CreateCompatibleBitmap(screen, client.right, client.bottom);
-            let previous = SelectObject(memory, bitmap);
-
-            if let Ok(graphics) = Graphics::from_hdc(memory) {
-                // A failed frame is skipped; the next tick tries again.
-                let _ = self.renderer.paint(&graphics, &self.back, &self.front);
+    /// Returns false when there was nothing to draw on.
+    fn draw(&mut self, gpu: &Gpu, seconds: f64, progress: f32) -> bool {
+        use wgpu::CurrentSurfaceTexture::*;
+        match self.surface.get_current_texture() {
+            Success(frame) | Suboptimal(frame) => {
+                let view = frame.texture.create_view(&Default::default());
+                self.scene.draw(gpu, &view, seconds, progress);
+                gpu.queue.present(frame);
+                true
             }
-            BitBlt(
-                screen,
-                0,
-                0,
-                client.right,
-                client.bottom,
-                memory,
-                0,
-                0,
-                SRCCOPY,
-            );
-
-            SelectObject(memory, previous);
-            DeleteObject(bitmap);
-            DeleteDC(memory);
-            EndPaint(window, &paint);
+            Outdated | Lost => {
+                self.surface.configure(&gpu.device, &self.config);
+                false
+            }
+            _ => false,
         }
     }
+}
+
+fn clock_seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| d.as_nanos() as u64)
 }
 
 /// Runs full screen on every monitor until the user touches something.
@@ -87,14 +117,33 @@ pub fn run(options: &Options) -> Result<(), String> {
             &mut monitors as *mut _ as LPARAM,
         );
     }
-    for bounds in monitors {
-        let window = create(options, WS_EX_TOPMOST, WS_POPUP, bounds, null_mut(), false)?;
+    // Look at the desktop before anything covers it.
+    let pictures: Vec<_> = monitors.iter().map(|&m| capture::desktop(m)).collect();
+    let gpu = Gpu::new()?;
+
+    let mut displays = Vec::new();
+    for (index, (&bounds, picture)) in monitors.iter().zip(&pictures).enumerate() {
+        let window = create(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            WS_POPUP,
+            bounds,
+            null_mut(),
+        )?;
+        displays.push(Display::new(
+            &gpu,
+            options,
+            window,
+            picture.as_ref(),
+            index,
+        )?);
+    }
+    for display in &displays {
         unsafe {
-            ShowWindow(window, SW_SHOW);
-            SetForegroundWindow(window);
+            ShowWindow(display.window, SW_SHOW);
+            SetForegroundWindow(display.window);
         }
     }
-    message_loop();
+    play(&gpu, displays, dissolve::SECONDS);
     Ok(())
 }
 
@@ -105,9 +154,52 @@ pub fn preview(options: &Options, parent: HWND) -> Result<(), String> {
     if unsafe { GetClientRect(parent, &mut bounds) } == 0 {
         return Err("The preview window could not be found.".to_string());
     }
-    create(options, 0, WS_CHILD | WS_VISIBLE, bounds, parent, true)?;
-    message_loop();
+    let gpu = Gpu::new()?;
+    let window = create(0, WS_CHILD | WS_VISIBLE, bounds, parent)?;
+    // Marks the window as one that ignores input.
+    unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, 1) };
+    let display = Display::new(&gpu, options, window, None, 0)?;
+    play(&gpu, vec![display], 0.0);
     Ok(())
+}
+
+/// Animates until asked to quit.
+fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64) {
+    let started = Instant::now();
+    let mut message = MSG::default();
+    'running: loop {
+        unsafe {
+            while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if message.message == WM_QUIT {
+                    break 'running;
+                }
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        // The preview box can vanish along with the dialog that held it.
+        if displays.iter().any(|d| unsafe { IsWindow(d.window) } == 0) {
+            break;
+        }
+
+        let seconds = started.elapsed().as_secs_f64();
+        let progress = if opening > 0.0 {
+            (seconds / opening).min(1.0) as f32
+        } else {
+            1.0
+        };
+        let mut drawn = false;
+        for display in &mut displays {
+            drawn |= display.draw(gpu, seconds, progress);
+        }
+        if !drawn {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    // Give the desktop back before spending any time cleaning up.
+    for display in &displays {
+        unsafe { ShowWindow(display.window, SW_HIDE) };
+    }
 }
 
 unsafe extern "system" fn collect_monitor(
@@ -134,16 +226,7 @@ fn register() -> Result<(), String> {
     Ok(())
 }
 
-fn create(
-    options: &Options,
-    extended_style: u32,
-    style: u32,
-    bounds: RECT,
-    parent: HWND,
-    preview: bool,
-) -> Result<HWND, String> {
-    let (width, height) = (bounds.right - bounds.left, bounds.bottom - bounds.top);
-    let state = Box::new(State::new(options, width, height, preview)?);
+fn create(extended_style: u32, style: u32, bounds: RECT, parent: HWND) -> Result<HWND, String> {
     let class = wide(CLASS);
     let window = unsafe {
         CreateWindowExW(
@@ -153,8 +236,8 @@ fn create(
             style,
             bounds.left,
             bounds.top,
-            width,
-            height,
+            bounds.right - bounds.left,
+            bounds.bottom - bounds.top,
             parent,
             null_mut(),
             instance(),
@@ -164,23 +247,11 @@ fn create(
     if window.is_null() {
         return Err("The window could not be created.".to_string());
     }
-    // The window owns the state from here until WM_NCDESTROY.
-    unsafe {
-        SetWindowLongPtrW(window, GWLP_USERDATA, Box::into_raw(state) as isize);
-        SetTimer(window, 1, options.speed as u32, None);
-    }
     Ok(window)
 }
 
-fn message_loop() {
-    unsafe {
-        let mut message = MSG::default();
-        while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-    }
-}
+/// Where the mouse was when it was first seen.
+static MOUSE: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
 
 unsafe extern "system" fn window_proc(
     window: HWND,
@@ -189,41 +260,31 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     unsafe {
-        let state = GetWindowLongPtrW(window, GWLP_USERDATA) as *mut State;
-        if state.is_null() {
-            return DefWindowProcW(window, message, wparam, lparam);
-        }
-        let preview = (*state).preview;
-
+        let preview = GetWindowLongPtrW(window, GWLP_USERDATA) != 0;
         match message {
-            WM_TIMER => {
-                (*state).advance();
-                InvalidateRect(window, null(), FALSE);
-            }
-            WM_PAINT => (*state).paint(window),
+            // Leave whatever is there until the first frame is drawn.
             WM_ERASEBKGND => return 1,
+            WM_PAINT => {
+                ValidateRect(window, null());
+            }
             WM_SETCURSOR if !preview => {
                 SetCursor(null_mut());
                 return 1;
             }
             WM_MOUSEMOVE if !preview => {
-                let x = i32::from(lparam as i16);
-                let y = i32::from((lparam >> 16) as i16);
-                // Ignore tiny movements, such as a bumped desk.
-                if let Some((last_x, last_y)) = (*state).mouse
-                    && ((last_x - x).abs() > 5 || (last_y - y).abs() > 5)
-                {
+                let mut point = POINT::default();
+                GetCursorPos(&mut point);
+                let mut first = MOUSE.lock().unwrap_or_else(|e| e.into_inner());
+                let (x, y) = *first.get_or_insert((point.x, point.y));
+                if (x - point.x).abs() > NUDGE || (y - point.y).abs() > NUDGE {
                     PostQuitMessage(0);
                 }
-                (*state).mouse = Some((x, y));
             }
-            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_CHAR if !preview => {
+            WM_KEYDOWN | WM_SYSKEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN
+            | WM_XBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL | WM_TOUCH | WM_CLOSE
+                if !preview =>
+            {
                 PostQuitMessage(0);
-            }
-            WM_DESTROY => PostQuitMessage(0),
-            WM_NCDESTROY => {
-                SetWindowLongPtrW(window, GWLP_USERDATA, 0);
-                drop(Box::from_raw(state));
             }
             _ => return DefWindowProcW(window, message, wparam, lparam),
         }

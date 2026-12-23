@@ -7,8 +7,13 @@ license = "MIT"
 publish = false
 
 [dependencies]
+bytemuck = { version = "1.25.2", features = ["derive"] }
+fontdue = "0.9.5"
+pollster = "1.0.3"
+raw-window-handle = "0.6.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+wgpu = { version = "31.0.1", default-features = false, features = ["dx12", "wgsl", "std"] }
 
 [dependencies.windows-sys]
 version = "0.61"
@@ -30,3 +35,6 @@ features = [
 [profile.release]
 lto = true
 strip = true
+
+[dev-dependencies]
+png = "0.18.1"

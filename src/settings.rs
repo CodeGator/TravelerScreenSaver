@@ -1,15 +1,13 @@
 //! The settings and About dialogs, laid out like the C# forms.
 
 use crate::colors::COLORS;
-use crate::options::{FONT_FAMILY, FONT_SIZES, Options, SPEEDS};
+use crate::options::{Options, SCROLL_SPEEDS, SYMBOL_SIZES};
 use crate::win::{TITLE, error_box, instance, wide};
 use std::cell::RefCell;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::Graphics::GdiPlus::{
-    GdipCreateBitmapFromStream, GdipCreateHICONFromBitmap,
-};
+use windows_sys::Win32::Graphics::GdiPlus::*;
 use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
@@ -29,7 +27,6 @@ const ID_SPEED: i32 = 101;
 const ID_SPEED_LABEL: i32 = 102;
 const ID_SIZE: i32 = 103;
 const ID_SIZE_LABEL: i32 = 104;
-const ID_FAMILY: i32 = 105;
 const ID_COLOR: i32 = 106;
 
 // Trackbar messages, which windows-sys does not define.
@@ -200,23 +197,11 @@ fn selection(dialog: HWND, id: i32) -> usize {
     unsafe { SendDlgItemMessageW(dialog, id, CB_GETCURSEL, 0, 0) as usize }
 }
 
-fn thousands(value: i32) -> String {
-    if value >= 1000 {
-        format!("{},{:03}", value / 1000, value % 1000)
-    } else {
-        value.to_string()
-    }
-}
-
 fn update_labels(dialog: HWND) {
-    let speed = thousands(position(dialog, ID_SPEED));
-    set_text(
-        dialog,
-        ID_SPEED_LABEL,
-        &format!("Speed (milliseconds): {speed}"),
-    );
+    let speed = position(dialog, ID_SPEED);
+    set_text(dialog, ID_SPEED_LABEL, &format!("Scroll Speed: {speed}"));
     let size = position(dialog, ID_SIZE);
-    set_text(dialog, ID_SIZE_LABEL, &format!("Font Size: {size}"));
+    set_text(dialog, ID_SIZE_LABEL, &format!("Symbol Size: {size}"));
 }
 
 /// Creates a fixed size dialog, centered over its owner or the screen.
@@ -283,6 +268,16 @@ fn run_dialog(window: HWND) {
 }
 
 pub fn show(options: &Options) {
+    // The button icons are PNG files, which GDI+ can read.
+    let input = GdiplusStartupInput {
+        GdiplusVersion: 1,
+        DebugEventCallback: 0,
+        SuppressBackgroundThread: 0,
+        SuppressExternalCodecs: 0,
+    };
+    let mut token = 0;
+    unsafe { GdiplusStartup(&mut token, &input, null_mut()) };
+
     let controls = INITCOMMONCONTROLSEX {
         dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
         dwICC: ICC_BAR_CLASSES | ICC_LINK_CLASS | ICC_STANDARD_CLASSES,
@@ -291,48 +286,38 @@ pub fn show(options: &Options) {
     FONT.with(|font| *font.borrow_mut() = make_font(9.75, FW_NORMAL, false));
 
     let title = format!("{TITLE} Settings");
-    let window = dialog(&title, null_mut(), 304, 339, Some(settings_proc));
+    let window = dialog(&title, null_mut(), 304, 274, Some(settings_proc));
 
     child(window, "STATIC", "", 0, ID_SPEED_LABEL, [12, 9, 280, 23]);
     let speed = trackbar(
         window,
         ID_SPEED,
-        SPEEDS,
-        150,
-        options.speed,
+        SCROLL_SPEEDS,
+        10,
+        options.scroll_speed,
         [12, 33, 280, 45],
     );
-    tooltip(window, speed, "How often should we update?");
+    tooltip(window, speed, "How fast should the data stream by?");
 
     child(window, "STATIC", "", 0, ID_SIZE_LABEL, [12, 85, 280, 23]);
     let size = trackbar(
         window,
         ID_SIZE,
-        FONT_SIZES,
-        10,
-        options.font_size,
+        SYMBOL_SIZES,
+        5,
+        options.symbol_size,
         [12, 109, 280, 45],
     );
-    tooltip(window, size, "How big should the font be?");
+    tooltip(window, size, "How big should the symbols be?");
 
-    child(window, "STATIC", "Font Family:", 0, -1, [12, 157, 280, 23]);
-    let family = combo(
-        window,
-        ID_FAMILY,
-        &[FONT_FAMILY],
-        &options.font_family,
-        [14, 183, 278, 200],
-    );
-    tooltip(window, family, "Which font should we use?");
-
-    child(window, "STATIC", "Glow Color:", 0, -1, [12, 222, 280, 23]);
+    child(window, "STATIC", "Glow Color:", 0, -1, [12, 157, 280, 23]);
     let names: Vec<&str> = COLORS.iter().map(|&(name, _)| name).collect();
     let color = combo(
         window,
         ID_COLOR,
         &names,
         &options.glow_color,
-        [14, 248, 278, 300],
+        [14, 183, 278, 300],
     );
     tooltip(window, color, "What color should we paint with?");
 
@@ -342,16 +327,16 @@ pub fn show(options: &Options) {
         OK_ICON,
         BS_DEFPUSHBUTTON as u32,
         ID_OK,
-        [12, 288, 91, 38],
+        [12, 223, 91, 38],
     );
-    button(window, "About", ABOUT_ICON, 0, ID_ABOUT, [109, 288, 93, 38]);
+    button(window, "About", ABOUT_ICON, 0, ID_ABOUT, [109, 223, 93, 38]);
     button(
         window,
         "Cancel",
         CANCEL_ICON,
         0,
         ID_CANCEL,
-        [208, 289, 84, 37],
+        [208, 224, 84, 37],
     );
 
     update_labels(window);
@@ -360,12 +345,10 @@ pub fn show(options: &Options) {
 
 fn save(dialog: HWND) {
     let mut options = Options {
-        speed: position(dialog, ID_SPEED),
-        font_size: position(dialog, ID_SIZE),
+        scroll_speed: position(dialog, ID_SPEED),
+        symbol_size: position(dialog, ID_SIZE),
         ..Options::load()
     };
-    // The only font family offered.
-    options.font_family = FONT_FAMILY.to_string();
     if let Some(&(name, _)) = COLORS.get(selection(dialog, ID_COLOR)) {
         options.glow_color = name.to_string();
     }
@@ -511,16 +494,4 @@ unsafe extern "system" fn about_proc(
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
     0
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn groups_thousands() {
-        assert_eq!(thousands(500), "500");
-        assert_eq!(thousands(1000), "1,000");
-        assert_eq!(thousands(5000), "5,000");
-    }
 }

@@ -24,8 +24,11 @@ Copy `CG_Traveler.scr` somewhere permanent, then right click it and choose
 
 | Path | Holds |
 | --- | --- |
-| `src/effect.rs` | How the text changes on each tick |
-| `src/render.rs` | Fonts, glow and layers |
+| `src/stream.rs` | The layers of data: depth, speed and gaps |
+| `src/dissolve.rs` | The opening tear across the desktop |
+| `src/gpu.rs`, `src/shader.wgsl` | Drawing |
+| `src/atlas.rs` | The symbols and their glow |
+| `src/capture.rs` | The picture of the desktop used by the dissolve |
 | `src/saver.rs` | Windows, timer and input |
 | `src/settings.rs` | Settings and About dialogs |
 | `src/options.rs` | Settings stored in the registry |
