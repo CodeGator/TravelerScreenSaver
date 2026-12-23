@@ -38,7 +38,11 @@ published and the next branch exists.
 7. **Move open pull requests** to the new branch: `gh pr list`, then
    `gh pr edit <number> --base <next>` for each.
 8. **Delete the old version branch**, locally and on GitHub, if no open pull request targets it and
-   all its commits are in `main`. If a GitHub rule blocks that, say so rather than working around
-   it.
+   all its commits are in `main`. GitHub's ruleset "No force push or deletion" (id 30358694) blocks
+   deleting it for everyone: add that one branch to the ruleset's exclusions
+   (`conditions.ref_name.exclude`, with
+   `gh api -X PUT repos/CodeGator/TravelerScreenSaver/rulesets/30358694`), delete it
+   (`git push origin --delete <old>`), and remove the exclusion again, even if deleting failed. If
+   the permission system denies editing the exclusions, don't work around it: tell the user.
 9. **Report** what was published (the link), the checksum and workflow results, which branch is
    current, and anything left undone.
