@@ -3,9 +3,11 @@
 
 mod args;
 mod atlas;
+mod backchannel;
 mod capture;
 mod colors;
 mod dissolve;
+mod glitch;
 mod gpu;
 mod options;
 mod saver;

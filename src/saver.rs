@@ -3,6 +3,7 @@
 use crate::capture;
 use crate::colors;
 use crate::dissolve;
+use crate::glitch;
 use crate::gpu::{FORMAT, Gpu, Picture, Scene};
 use crate::options::Options;
 use crate::win::{error_box, instance, wide};
@@ -11,6 +12,7 @@ use raw_window_handle::{
 };
 use std::num::NonZeroIsize;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
@@ -19,6 +21,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 const CLASS: &str = "CG_Traveler";
 /// Mouse movement, in pixels, that is taken to be on purpose.
 const NUDGE: i32 = 8;
+
+/// Set once the user has asked for the screen back.
+static STOP: AtomicBool = AtomicBool::new(false);
 
 /// One window and what is drawn in it.
 struct Display {
@@ -81,12 +86,12 @@ impl Display {
     }
 
     /// Returns false when there was nothing to draw on.
-    fn draw(&mut self, gpu: &Gpu, seconds: f64, progress: f32) -> bool {
+    fn draw(&mut self, gpu: &Gpu, seconds: f64, progress: f32, collapse: Option<f32>) -> bool {
         use wgpu::CurrentSurfaceTexture::*;
         match self.surface.get_current_texture() {
             Success(frame) | Suboptimal(frame) => {
                 let view = frame.texture.create_view(&Default::default());
-                self.scene.draw(gpu, &view, seconds, progress);
+                self.scene.draw(gpu, &view, seconds, progress, collapse);
                 gpu.queue.present(frame);
                 true
             }
@@ -166,6 +171,7 @@ pub fn preview(options: &Options, parent: HWND) -> Result<(), String> {
 /// Animates until asked to quit.
 fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64) {
     let started = Instant::now();
+    let mut stopping: Option<Instant> = None;
     let mut message = MSG::default();
     'running: loop {
         unsafe {
@@ -188,9 +194,18 @@ fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64) {
         } else {
             1.0
         };
+        if stopping.is_none() && STOP.load(Ordering::Relaxed) {
+            stopping = Some(Instant::now());
+        }
+        let collapse = stopping.map(|since| {
+            (since.elapsed().as_secs_f64() / glitch::COLLAPSE_SECONDS).min(1.0) as f32
+        });
         let mut drawn = false;
         for display in &mut displays {
-            drawn |= display.draw(gpu, seconds, progress);
+            drawn |= display.draw(gpu, seconds, progress, collapse);
+        }
+        if collapse.is_some_and(|c| c >= 1.0) {
+            break;
         }
         if !drawn {
             std::thread::sleep(Duration::from_millis(50));
@@ -277,14 +292,14 @@ unsafe extern "system" fn window_proc(
                 let mut first = MOUSE.lock().unwrap_or_else(|e| e.into_inner());
                 let (x, y) = *first.get_or_insert((point.x, point.y));
                 if (x - point.x).abs() > NUDGE || (y - point.y).abs() > NUDGE {
-                    PostQuitMessage(0);
+                    STOP.store(true, Ordering::Relaxed);
                 }
             }
             WM_KEYDOWN | WM_SYSKEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN
             | WM_XBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL | WM_TOUCH | WM_CLOSE
                 if !preview =>
             {
-                PostQuitMessage(0);
+                STOP.store(true, Ordering::Relaxed);
             }
             _ => return DefWindowProcW(window, message, wparam, lparam),
         }

@@ -25,6 +25,8 @@ Copy `CG_Traveler.scr` somewhere permanent, then right click it and choose
 | Path | Holds |
 | --- | --- |
 | `src/stream.rs` | The layers of data: depth, speed and gaps |
+| `src/backchannel.rs` | The return traffic and the opening handshake |
+| `src/glitch.rs` | Startup interference and the collapse on exit |
 | `src/dissolve.rs` | The opening tear across the desktop |
 | `src/gpu.rs`, `src/shader.wgsl` | Drawing |
 | `src/atlas.rs` | The symbols and their glow |

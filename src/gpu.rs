@@ -1,7 +1,9 @@
 //! Drawing with the graphics card.
 
 use crate::atlas::{self, Atlas};
+use crate::backchannel;
 use crate::dissolve::{self, MAX_ROWS, TRAIL, Tear, WAITING};
+use crate::glitch;
 use crate::options::Options;
 use crate::stream::{CELL_WIDTH, LAYERS, View, hash};
 use bytemuck::{Pod, Zeroable};
@@ -345,9 +347,18 @@ impl Scene {
         }
     }
 
-    /// Draws one frame. `progress` runs from 0 to 1 during the opening.
-    pub fn draw(&mut self, gpu: &Gpu, target: &wgpu::TextureView, seconds: f64, progress: f32) {
+    /// Draws one frame. `progress` runs from 0 to 1 during the opening, and
+    /// `collapse` from 0 to 1 once the user has asked for the screen back.
+    pub fn draw(
+        &mut self,
+        gpu: &Gpu,
+        target: &wgpu::TextureView,
+        seconds: f64,
+        progress: f32,
+        collapse: Option<f32>,
+    ) {
         self.collect_symbols(gpu.glyphs, seconds, progress);
+        self.interfere(seconds, progress, collapse);
         let bytes: &[u8] = bytemuck::cast_slice(&self.symbols);
         if bytes.len() as u64 > self.buffer.size() {
             self.buffer = symbol_buffer(gpu, bytes.len() as u64 * 2);
@@ -358,6 +369,14 @@ impl Scene {
         let mut heads = [WAITING; MAX_ROWS];
         for (row, head) in heads.iter_mut().enumerate().take(self.tear.rows()) {
             *head = self.tear.head(row, progress);
+            // In the collapse, a row is either all data or all desktop.
+            if let Some(collapse) = collapse {
+                if glitch::row_lost(self.seed, row, collapse) {
+                    *head = WAITING;
+                } else if progress >= 1.0 {
+                    *head = self.width as f32 + TRAIL * self.symbol;
+                }
+            }
         }
         let screen = Screen {
             size: [self.width as f32, self.height as f32],
@@ -392,7 +411,7 @@ impl Scene {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.bind_group, &[]);
-            if self.has_desktop && progress < 1.0 {
+            if self.has_desktop && (progress < 1.0 || collapse.is_some()) {
                 pass.set_pipeline(&gpu.desktop_pipeline);
                 pass.draw(0..3, 0..1);
             }
@@ -401,6 +420,64 @@ impl Scene {
             pass.draw(0..4, 0..self.symbols.len() as u32);
         }
         gpu.queue.submit([encoder.finish()]);
+    }
+
+    /// Throws rows sideways, and in the collapse removes them.
+    fn interfere(&mut self, seconds: f64, progress: f32, collapse: Option<f32>) {
+        if progress >= 1.0 && collapse.is_none() {
+            return;
+        }
+        let rows = self.tear.rows();
+        let shifts: Vec<Option<f32>> = (0..rows)
+            .map(|row| match collapse {
+                Some(c) if glitch::row_lost(self.seed, row, c) => None,
+                Some(c) => Some(glitch::collapse_shift(
+                    self.seed,
+                    row,
+                    seconds,
+                    c,
+                    self.width as f32,
+                )),
+                None => Some(glitch::opening_shift(
+                    self.seed,
+                    row,
+                    seconds,
+                    progress,
+                    self.tear.failing(row, progress),
+                    self.symbol,
+                )),
+            })
+            .collect();
+
+        let mut ghosts = Vec::new();
+        let (top, height) = (self.tear.top, self.tear.row_height);
+        let split = 0.35 * self.symbol;
+        self.symbols.retain_mut(|symbol| {
+            let middle = symbol.rect[1] + 0.5 * symbol.rect[3];
+            let row = (((middle - top) / height).max(0.0) as usize).min(rows - 1);
+            let Some(shift) = shifts[row] else {
+                return false;
+            };
+            if shift != 0.0 {
+                symbol.rect[0] += shift;
+                // A red echo beside the brighter symbols, as colors split.
+                if symbol.core[3] > 0.5 {
+                    let mut ghost = *symbol;
+                    ghost.rect[0] += split.copysign(shift);
+                    ghost.core = [1.0, 0.12, 0.08, 0.55 * symbol.core[3]];
+                    ghost.halo = [0.8, 0.0, 0.0, 0.0];
+                    ghosts.push(ghost);
+                }
+                // The first instant of the collapse flares white.
+                if collapse.is_some_and(|c| c < 0.22) {
+                    symbol.core[..3]
+                        .iter_mut()
+                        .for_each(|c| *c = 0.4 + 0.6 * *c);
+                }
+            }
+            true
+        });
+        self.symbols.append(&mut ghosts);
     }
 
     fn collect_symbols(&mut self, glyphs: u32, seconds: f64, progress: f32) {
@@ -414,6 +491,10 @@ impl Scene {
         };
         self.symbols.clear();
         for (depth, layer) in LAYERS.iter().enumerate() {
+            // The return channel runs just behind the front layer.
+            if depth == LAYERS.len() - 1 {
+                self.collect_traffic(glyphs, seconds, progress);
+            }
             let size = self.symbol * layer.scale;
             // A tile is larger than its symbol, to make room for the glow.
             let quad = size * atlas::TILE as f32 / atlas::GLYPH as f32;
@@ -427,16 +508,9 @@ impl Scene {
             halo[1] *= 0.85 - 0.5 * far;
 
             for cell in view.cells(depth) {
-                // During the opening, data only shows where a tear has passed.
-                let shown = if progress < 1.0 {
-                    let middle = cell.y + 0.5 * size - self.tear.top;
-                    let row = (middle / self.tear.row_height).max(0.0) as usize;
-                    let head = self.tear.head(row.min(self.tear.rows() - 1), progress);
-                    let behind = head - cell.x - layer.lag * self.symbol;
-                    (behind / (4.0 * self.symbol)).clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
+                let middle = cell.y + 0.5 * size;
+                let lag = layer.lag * self.symbol;
+                let shown = self.shown(cell.x + lag, middle, progress);
                 if shown <= 0.0 {
                     continue;
                 }
@@ -455,6 +529,100 @@ impl Scene {
         }
         if progress < 1.0 {
             self.collect_leaders(glyphs, seconds, progress);
+            self.collect_probes(glyphs, seconds, progress);
+        }
+    }
+
+    /// How much of the data at a point has come through: during the opening,
+    /// it only shows where a tear has passed.
+    fn shown(&self, x: f32, y: f32, progress: f32) -> f32 {
+        if progress >= 1.0 {
+            return 1.0;
+        }
+        let row = ((y - self.tear.top) / self.tear.row_height).max(0.0) as usize;
+        let head = self.tear.head(row.min(self.tear.rows() - 1), progress);
+        ((head - x) / (4.0 * self.symbol)).clamp(0.0, 1.0)
+    }
+
+    /// The top of a symbol in the gap below a front row.
+    fn lane_top(&self, lane: usize) -> f32 {
+        self.tear.top + lane as f32 * self.tear.row_height + 1.02 * self.symbol
+    }
+
+    /// The small packets heading back the other way.
+    fn collect_traffic(&mut self, glyphs: u32, seconds: f64, progress: f32) {
+        let size = self.symbol * backchannel::SCALE;
+        let quad = size * atlas::TILE as f32 / atlas::GLYPH as f32;
+        let margin = (quad - size) / 2.0;
+        let [r, g, b] = self.color;
+        let packets = backchannel::traffic(
+            self.seed,
+            self.tear.rows(),
+            self.width as f32,
+            self.symbol,
+            self.speed,
+            seconds,
+        );
+        for packet in packets {
+            let y = self.lane_top(packet.lane);
+            for i in 0..packet.length {
+                let x = packet.x + i as f32 * backchannel::spacing(size);
+                let shown = self.shown(x + 6.0 * self.symbol, y, progress);
+                if shown <= 0.0 {
+                    continue;
+                }
+                let Some(pick) = backchannel::symbol(packet.id, i, seconds) else {
+                    continue;
+                };
+                let glyph = pick % glyphs;
+                self.symbols.push(Symbol {
+                    rect: [x - margin, y - margin, quad, quad],
+                    uv: tile_of(LAYERS.len() - 2, glyph),
+                    // Redder than the data, to mark it as another channel.
+                    core: [r, g * 0.66, b.max(0.14), 0.80 * shown],
+                    halo: [r * 0.9, g * 0.32, b, 0.0],
+                });
+            }
+        }
+    }
+
+    /// The calls for a connection, drawn over whatever is there.
+    fn collect_probes(&mut self, glyphs: u32, seconds: f64, progress: f32) {
+        let size = self.symbol * backchannel::PROBE_SCALE;
+        let quad = size * atlas::TILE as f32 / atlas::GLYPH as f32;
+        let [r, g, b] = self.color;
+        let probes = backchannel::probes(
+            self.seed,
+            self.tear.rows(),
+            self.width as f32,
+            self.symbol,
+            progress,
+        );
+        for packet in probes {
+            let middle = self.lane_top(packet.lane) + 0.2 * self.symbol;
+            for i in 0..packet.length {
+                let center = packet.x + i as f32 * backchannel::spacing(size) + 0.5 * size;
+                let Some(pick) = backchannel::symbol(packet.id, i, seconds) else {
+                    continue;
+                };
+                let glyph = pick % glyphs;
+                // The head of the packet is on the left, where it is going.
+                let strength = 1.0 - 0.18 * i as f32;
+                let around = |side: f32| [center - side / 2.0, middle - side / 2.0, side, side];
+                // A soft dark patch, so that it shows on a bright desktop.
+                self.symbols.push(Symbol {
+                    rect: around(quad * 1.5),
+                    uv: tile_of(0, glyph),
+                    core: [0.0, 0.0, 0.0, strength],
+                    halo: [0.0, 0.0, 0.0, 0.0],
+                });
+                self.symbols.push(Symbol {
+                    rect: around(quad),
+                    uv: tile_of(LAYERS.len() - 1, glyph),
+                    core: [r, (g * 1.15).min(1.0), b + 0.35, strength],
+                    halo: [r, g * 0.45, b, 0.0],
+                });
+            }
         }
     }
 
@@ -620,10 +788,10 @@ mod tests {
             3,
         );
 
-        scene.draw(&gpu, &view, 0.0, 0.0);
+        scene.draw(&gpu, &view, 0.0, 0.0, None);
         assert!(read_back(&gpu, &texture) == desktop.pixels);
 
-        scene.draw(&gpu, &view, 5.0, 1.0);
+        scene.draw(&gpu, &view, 5.0, 1.0, None);
         let frame = read_back(&gpu, &texture);
         let dark = frame.chunks(4).filter(|p| p[2] < 30).count();
         let amber = frame
@@ -632,6 +800,10 @@ mod tests {
             .count();
         assert!(dark > 640 * 360 / 3, "{dark}");
         assert!(amber > 1000, "{amber}");
+
+        // The collapse ends with nothing but the desktop.
+        scene.draw(&gpu, &view, 6.0, 1.0, Some(1.0));
+        assert!(read_back(&gpu, &texture) == desktop.pixels);
     }
 
     #[test]
@@ -648,12 +820,12 @@ mod tests {
         let mut scene = Scene::new(&gpu, &options, orange, (width, height), Some(&desktop), 11);
 
         for (name, seconds, progress) in [
-            ("tear-1-start", 1.4, 0.16),
-            ("tear-2-building", 3.2, 0.36),
-            ("tear-3-nearly", 6.0, 0.68),
+            ("tear-0-handshake", 0.8, 0.075),
+            ("tear-1-start", 2.8, 0.26),
+            ("tear-3-nearly", 8.0, 0.75),
             ("stream", 12.0, 1.0),
         ] {
-            scene.draw(&gpu, &view, seconds, progress);
+            scene.draw(&gpu, &view, seconds, progress, None);
             let mut pixels = read_back(&gpu, &texture);
             pixels.chunks_mut(4).for_each(|p| p.swap(0, 2));
             let file = std::fs::File::create(format!("{folder}/{name}.png")).unwrap();
@@ -668,7 +840,7 @@ mod tests {
 
         let start = std::time::Instant::now();
         for frame in 0..200 {
-            scene.draw(&gpu, &view, 12.0 + f64::from(frame) / 60.0, 1.0);
+            scene.draw(&gpu, &view, 12.0 + f64::from(frame) / 60.0, 1.0, None);
         }
         gpu.device
             .poll(wgpu::PollType::wait_indefinitely())
