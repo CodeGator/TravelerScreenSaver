@@ -225,12 +225,12 @@ pub fn forget() -> std::io::Result<()> {
 
 /// Starts or stops watching to suit the settings, now and at each sign in.
 pub fn apply(options: &Options) -> std::io::Result<()> {
-    let program = std::env::current_exe()?;
-    let (key, name) = (wide(RUN_KEY), wide(RUN_VALUE));
     if options.corner() == Corner::Off && options.blocking_corner() == Corner::Off {
         // A watcher that is running notices the setting and ends.
         return forget();
     }
+    let program = std::env::current_exe()?;
+    let (key, name) = (wide(RUN_KEY), wide(RUN_VALUE));
     let command = wide(&format!("\"{}\" /w", program.display()));
     // SAFETY: The strings are NUL terminated, and the size is that of `command` in bytes.
     let status = unsafe {

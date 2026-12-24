@@ -188,7 +188,10 @@ fn delete(window: HWND) {
     };
     let left = TEXTS.with(|texts| {
         let mut texts = texts.borrow_mut();
-        texts.remove(index);
+        // Never one that comes with the screen saver.
+        if (BUILT_IN.get()..texts.len()).contains(&index) {
+            texts.remove(index);
+        }
         texts.len()
     });
     CHANGED.set(true);
@@ -225,7 +228,14 @@ fn save(window: HWND) {
         return close(window);
     }
     // The built in messages are not kept, as they always come with the screen saver.
-    let own = TEXTS.with(|texts| texts.borrow()[BUILT_IN.get()..].to_vec());
+    let own = TEXTS.with(|texts| {
+        texts
+            .borrow()
+            .iter()
+            .skip(BUILT_IN.get())
+            .cloned()
+            .collect::<Vec<_>>()
+    });
     match messages::save(&own) {
         Ok(()) => close(window),
         Err(error) => error_box_over(
