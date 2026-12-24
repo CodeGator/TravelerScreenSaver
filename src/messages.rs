@@ -149,20 +149,15 @@ pub fn built_in() -> Vec<Text> {
     parse(BUILT_IN)
 }
 
-/// Where a list is kept, under the program's name of the time.
-fn file_of(program: &str) -> Option<PathBuf> {
+/// Where the user's own list is kept.
+fn own_file() -> Option<PathBuf> {
     let folder = std::env::var_os("APPDATA")?;
     Some(
         Path::new(&folder)
             .join("CodeGator")
-            .join(program)
+            .join("TravelerScreenSaver")
             .join("messages.txt"),
     )
-}
-
-/// Where the user's own list is kept.
-fn own_file() -> Option<PathBuf> {
-    file_of("TravelerScreenSaver")
 }
 
 /// What the user's list holds that does not come with the screen saver, with nothing repeated.
@@ -232,24 +227,6 @@ fn read_exactly(file: &Path) -> std::io::Result<Vec<Text>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error),
     }
-}
-
-/// Moves a list made under an earlier name of the program.
-pub fn carry_over(old_name: &str) -> std::io::Result<()> {
-    match (file_of(old_name), own_file()) {
-        (Some(old), Some(new)) => carry(&old, &new),
-        _ => Ok(()),
-    }
-}
-
-fn carry(old: &Path, new: &Path) -> std::io::Result<()> {
-    if new.try_exists()? || !old.try_exists()? {
-        return Ok(());
-    }
-    let texts = parse(&String::from_utf8_lossy(&read_limited(old)?));
-    write_list(new, &texts)?;
-    // Kept, but not to be carried over again.
-    std::fs::rename(old, old.with_file_name("messages-0.2.0.txt"))
 }
 
 /// The first line of a list that was written here.
@@ -825,22 +802,6 @@ mod tests {
         std::fs::create_dir(file.with_extension("tmp")).unwrap();
         assert!(write_list(&file, &parse("!Run")).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "Hello\n");
-        std::fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn carries_an_old_list_over_once() {
-        let folder = folder("carry");
-        let (old, new) = (folder.join("messages.txt"), folder.join("new/messages.txt"));
-        std::fs::write(&old, "!Run").unwrap();
-        carry(&old, &new).unwrap();
-        let texts = read_exactly(&new).unwrap();
-        assert_eq!(texts, parse("!Run"));
-        assert!(!old.exists());
-        // Restoring the built in list must not bring the old one back.
-        std::fs::remove_file(&new).unwrap();
-        carry(&old, &new).unwrap();
-        assert!(!new.exists());
         std::fs::remove_dir_all(folder).unwrap();
     }
 

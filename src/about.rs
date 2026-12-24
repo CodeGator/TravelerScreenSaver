@@ -20,7 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 const NAME: &str = "TravelerScreenSaver";
 const REPOSITORY: &str = "github.com/CodeGator/TravelerScreenSaver";
 const TAGLINE: &str = "A Travelers-inspired screen saver for Windows.";
-const COPYRIGHT: &str = "\u{a9} 2005-2026 by CodeGator.";
+const COPYRIGHT: &str = "\u{a9} 2020-2026 by CodeGator.";
 const FONT_CREDIT: &str = "Traveler font \u{a9} 2019 by Mars Traveler. All rights reserved.";
 const CONTRIBUTORS: &str = include_str!("../CONTRIBUTORS.md");
 const LICENSE: &str = include_str!("../LICENSE");

@@ -19,7 +19,6 @@ mod saver;
 mod settings;
 mod sound;
 mod stream;
-mod upgrade;
 mod win;
 
 use args::Mode;
@@ -50,10 +49,6 @@ fn main() {
     };
     // SAFETY: Takes one of the constants Windows defines.
     unsafe { SetProcessDpiAwarenessContext(awareness) };
-
-    if matches!(mode, Mode::Settings | Mode::Run) {
-        upgrade::carry_over();
-    }
 
     let options = Options::load();
     match mode {

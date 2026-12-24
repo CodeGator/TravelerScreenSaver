@@ -5,6 +5,19 @@ It is a port of my earlier screen saver, CG.Traveler, which was written in C#
 and based on an article about writing a screen saver (see
 [Acknowledgements](#acknowledgements)).
 
+<p align="center">
+  <a href="https://github.com/CodeGator/TravelerScreenSaver/actions/workflows/check.yml?query=branch%3Amain"><img alt="Check status" src="https://img.shields.io/github/actions/workflow/status/CodeGator/TravelerScreenSaver/check.yml?branch=main&style=flat-square&label=check&labelColor=16222c&logo=github&logoColor=white"></a>
+  <a href="https://github.com/CodeGator/TravelerScreenSaver/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/CodeGator/TravelerScreenSaver?style=flat-square&label=release&labelColor=16222c&color=fad21e"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-fad21e?style=flat-square&labelColor=16222c"></a>
+  <br>
+  <img alt="Runs on Windows x64" src="https://img.shields.io/badge/runs%20on-Windows%20x64-fad21e?style=flat-square&labelColor=16222c">
+  <img alt="Written in Rust" src="https://img.shields.io/badge/written%20in-Rust-fad21e?style=flat-square&labelColor=16222c&logo=rust&logoColor=white">
+</p>
+
+<p align="center">
+  <a href="https://github.com/CodeGator/TravelerScreenSaver/releases/latest"><img alt="Download TravelerScreenSaver for Windows" height="40" src="https://img.shields.io/badge/Download%20for%20Windows-16222c?style=for-the-badge"></a>
+</p>
+
 ![A message from the future over the stream of symbols](docs/images/message.png)
 
 ![A message being translated, its letters flying in from the stream](docs/images/translating.png)
@@ -17,10 +30,6 @@ Download the `.msi` from the
 [latest release](https://github.com/CodeGator/TravelerScreenSaver/releases/latest) and run it,
 then choose **TravelerScreenSaver** in Windows' screen saver settings. The
 installer is not code-signed, so Windows may warn before running it.
-
-Upgrading from 0.2.0, when it was called CG_Traveler: choose it again in
-Windows, then open its settings once. That brings your settings, messages and
-hot corner across.
 
 ## Build
 
@@ -61,7 +70,6 @@ Copy `TravelerScreenSaver.scr` somewhere permanent, then right click it and choo
 | `src/saver.rs` | Windows, timer and input |
 | `src/settings.rs` | The Settings dialog |
 | `src/options.rs` | Settings stored in the registry |
-| `src/upgrade.rs` | Carrying settings over from 0.2.0 |
 | `fonts/`, `assets/` | The Travelers font and the About icon |
 
 ## Messages
@@ -113,3 +121,5 @@ while the computer is unplugged.
 ## License
 
 MIT; see [LICENSE](LICENSE). The Traveler font is not covered by it.
+
+Copyright (c) 2020-2026 CodeGator
