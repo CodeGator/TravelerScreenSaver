@@ -8,6 +8,7 @@ use crate::gpu::{FORMAT, Gpu, Picture, Scene};
 use crate::host;
 use crate::messages::{self, Inbox, Schedule};
 use crate::options::Options;
+use crate::stream::hash;
 use crate::win::{error_box, instance, wide};
 use raw_window_handle::{
     RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle,
@@ -85,7 +86,8 @@ impl Display {
         gpu.check()?;
 
         let color = colors::argb(&options.glow_color);
-        let seed = Instant::now().elapsed().as_nanos() as u64 + clock_seed() + index as u64;
+        // Each monitor gets a seed of its own, not one a step from its neighbour's.
+        let seed = hash(clock_seed(), index as i64, 0, 404);
         let scene = Scene::new(gpu, options, color, size, desktop, seed);
         Ok(Self {
             window,
@@ -427,6 +429,8 @@ unsafe extern "system" fn window_proc(
 
 pub fn report(result: Result<(), String>) {
     if let Err(message) = result {
+        // A window that is still up would cover the message, and the mouse.
+        hide_windows();
         error_box(&format!(
             "Failed to show the screen saver!\nError: {message}"
         ));
