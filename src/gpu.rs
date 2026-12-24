@@ -36,7 +36,20 @@ struct Screen {
     trail: f32,
     rows: u32,
     seed: u32,
+    /// How much of the desktop is taken away behind each head, from 0 (none,
+    /// the desktop stays in view) to 1 (all of it, leaving the dark).
+    dark: f32,
+    /// Keeps `heads` on a 16 byte boundary, as the shader does.
+    _pad: [f32; 3],
     heads: [f32; MAX_ROWS],
+}
+
+/// How dark the ground behind the symbols is, early in the opening and later.
+/// The first symbols cross over the desktop, which then goes dark as the
+/// screen saver takes over.
+fn darkness(progress: f32) -> f32 {
+    let t = ((progress - 0.3) / 0.5).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// The symbols leading each tear, front first: how bright, and how white.
@@ -460,6 +473,13 @@ impl Scene {
             rows: self.tear.rows() as u32,
             // Changing the seed makes the torn edges twitch.
             seed: self.seed as u32 ^ (seconds * 14.0) as u32,
+            // The collapse is always over the dark.
+            dark: if collapse.is_some() {
+                1.0
+            } else {
+                darkness(progress)
+            },
+            _pad: [0.0; 3],
             heads,
         };
         gpu.queue
@@ -946,13 +966,17 @@ impl Scene {
                 // The head of the packet is on the left, where it is going.
                 let strength = 1.0 - 0.18 * i as f32;
                 let around = |side: f32| [center - side / 2.0, middle - side / 2.0, side, side];
-                // A soft dark patch, so that it shows on a bright desktop.
-                self.symbols.push(Symbol {
-                    rect: around(quad * 1.5),
-                    uv: tile_of(0, glyph),
-                    core: [0.0, 0.0, 0.0, strength],
-                    halo: [0.0, 0.0, 0.0, 0.0],
-                });
+                // A soft dark patch, so that it shows on a bright desktop. It
+                // is not there at first, while the desktop is still in view.
+                let patch = strength * darkness(progress);
+                if patch > 0.0 {
+                    self.symbols.push(Symbol {
+                        rect: around(quad * 1.5),
+                        uv: tile_of(0, glyph),
+                        core: [0.0, 0.0, 0.0, patch],
+                        halo: [0.0, 0.0, 0.0, 0.0],
+                    });
+                }
                 self.symbols.push(Symbol {
                     rect: around(quad),
                     uv: tile_of(LAYERS.len() - 1, glyph),

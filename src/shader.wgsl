@@ -8,6 +8,8 @@ struct Screen {
     trail: f32,
     rows: u32,
     seed: u32,
+    // How much of the desktop goes dark behind a head, from 0 to 1.
+    dark: f32,
     // How far each row's leading symbol has got, four rows to a vector.
     heads: array<vec4f, 64>,
 }
@@ -69,6 +71,8 @@ fn desktop_fragment(corner: Corner) -> @location(0) vec4f {
     }
 
     let uv = corner.uv - vec2f(pull / screen.size.x, 0.0);
+    // At first the desktop stays in view behind the symbols, then goes dark.
+    left = 1.0 - (1.0 - left) * screen.dark;
     let color = textureSampleLevel(desktop, smooth_sampler, uv, 0.0).rgb;
     // Premultiplied: fading out lets the background show through.
     return vec4f(color * left, left);
