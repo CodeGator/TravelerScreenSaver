@@ -7,6 +7,8 @@ use windows_sys::Win32::System::Registry::*;
 
 pub const KEY: &str = r"SOFTWARE\CodeGator\TravelerScreenSaver";
 const VALUE: &str = "AppOptions";
+/// Far more than any settings need, in bytes.
+const LARGEST: usize = 1 << 20;
 
 pub const SYMBOL_SIZES: std::ops::RangeInclusive<i32> = 24..=64;
 pub const SCROLL_SPEEDS: std::ops::RangeInclusive<i32> = 30..=150;
@@ -79,9 +81,31 @@ impl Default for Options {
 }
 
 impl Options {
-    /// Reads JSON, falling back to the defaults for anything unusable.
+    /// Reads JSON, falling back to the default for each setting that is missing or unusable, so
+    /// that one bad value does not take the rest with it.
     pub fn from_json(json: &str) -> Self {
-        let mut options: Self = serde_json::from_str(json).unwrap_or_default();
+        let mut options = Self::default();
+        let Ok(serde_json::Value::Object(map)) = serde_json::from_str(json) else {
+            return options;
+        };
+        fn take<T: serde::de::DeserializeOwned>(
+            map: &serde_json::Map<String, serde_json::Value>,
+            name: &str,
+            slot: &mut T,
+        ) {
+            if let Some(value) = map.get(name).and_then(|v| T::deserialize(v).ok()) {
+                *slot = value;
+            }
+        }
+        take(&map, "SymbolSize", &mut options.symbol_size);
+        take(&map, "GlowColor", &mut options.glow_color);
+        take(&map, "ScrollSpeed", &mut options.scroll_speed);
+        take(&map, "HotCorner", &mut options.hot_corner);
+        take(&map, "HotSeconds", &mut options.hot_seconds);
+        take(&map, "BlockCorner", &mut options.block_corner);
+        take(&map, "SpareBusy", &mut options.spare_busy);
+        take(&map, "BatterySaver", &mut options.battery_saver);
+        take(&map, "Sound", &mut options.sound);
         options.symbol_size = options
             .symbol_size
             .clamp(*SYMBOL_SIZES.start(), *SYMBOL_SIZES.end());
@@ -109,8 +133,26 @@ impl Options {
     /// What is saved under a registry key of the user's, if anything.
     pub fn stored(key: &str) -> Option<Self> {
         let (key, value) = (wide(key), wide(VALUE));
-        let mut buffer = [0u16; 2048];
-        let mut bytes = size_of_val(&buffer) as u32;
+        // Ask how large the value is first, so that none is cut off.
+        let mut bytes = 0u32;
+        // SAFETY: The strings are NUL terminated. No buffer is given, so only the size is written,
+        // to `bytes`.
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_SZ,
+                null_mut(),
+                null_mut(),
+                &mut bytes,
+            )
+        };
+        if status != 0 || bytes as usize > LARGEST {
+            return None;
+        }
+        let mut buffer = vec![0u16; bytes as usize / 2 + 1];
+        bytes = (buffer.len() * 2) as u32;
         // SAFETY: The strings are NUL terminated, and `bytes` is the size of `buffer`, so the value
         // cannot overrun it.
         let status = unsafe {
@@ -127,7 +169,7 @@ impl Options {
         if status != 0 {
             return None;
         }
-        let text = String::from_utf16_lossy(&buffer[..bytes as usize / 2]);
+        let text = String::from_utf16_lossy(&buffer[..(bytes as usize / 2).min(buffer.len())]);
         Some(Self::from_json(text.trim_end_matches('\0')))
     }
 
@@ -188,6 +230,22 @@ mod tests {
         assert!(!options.sound);
         assert!(Options::from_json("{}").sound);
         assert_eq!(serde_json::to_string(&options).unwrap(), json);
+    }
+
+    #[test]
+    fn one_bad_value_leaves_the_others() {
+        let options = Options::from_json(
+            r#"{"SymbolSize":"big","HotCorner":"Top left","HotSeconds":5,"Sound":3}"#,
+        );
+        assert_eq!(options.symbol_size, Options::default().symbol_size);
+        assert_eq!(options.corner(), Corner::TopLeft);
+        assert_eq!(options.hot_seconds, 5);
+        assert!(options.sound);
+        // Cut short, as by a crash while writing.
+        assert_eq!(
+            Options::from_json(r#"{"HotCorner":"Top l"#),
+            Options::default()
+        );
     }
 
     #[test]
