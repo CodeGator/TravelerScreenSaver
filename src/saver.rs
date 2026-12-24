@@ -219,6 +219,8 @@ pub fn preview(options: &Options, parent: HWND) -> Result<(), String> {
 /// How bright the symbols are, and how long to wait between frames, on a battery.
 const BATTERY_DIM: f32 = 0.65;
 const BATTERY_PAUSE: Duration = Duration::from_millis(16);
+/// How often to look at which keys are down.
+const KEY_CHECK: Duration = Duration::from_millis(50);
 /// How often to look at the power again.
 const POWER_CHECK: Duration = Duration::from_secs(10);
 
@@ -230,12 +232,18 @@ fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64, saving: bool) -> Re
     let mut on_battery = false;
     let mut stopping: Option<Instant> = None;
     let mut message = MSG::default();
-    // Keys already down when this started, such as the one that started it.
-    let mut held = keys_down();
     let interactive = displays
         .first()
         // SAFETY: A handle that is stale or null only makes the call fail.
         .is_some_and(|d| unsafe { GetWindowLongPtrW(d.window, GWLP_USERDATA) } == 0);
+    // Keys already down when this started, such as the one that started it. The preview ignores
+    // input, so it never looks.
+    let mut held = if interactive {
+        keys_down()
+    } else {
+        [false; 255]
+    };
+    let mut looked = Instant::now();
     'running: loop {
         // SAFETY: `message` is a local, filled before it is used.
         unsafe {
@@ -273,11 +281,15 @@ fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64, saving: bool) -> Re
             1.0
         };
         // A key press counts even if another program has the keyboard.
-        let down = keys_down();
-        if interactive && down.iter().zip(&held).any(|(&now, &before)| now && !before) {
-            STOP.store(true, Ordering::Relaxed);
+        // Looking at every key costs a call each, so it is done a few times a second.
+        if interactive && looked.elapsed() >= KEY_CHECK {
+            looked = Instant::now();
+            let down = keys_down();
+            if down.iter().zip(&held).any(|(&now, &before)| now && !before) {
+                STOP.store(true, Ordering::Relaxed);
+            }
+            held = down;
         }
-        held = down;
         if stopping.is_none() && STOP.load(Ordering::Relaxed) {
             stopping = Some(Instant::now());
         }
