@@ -17,6 +17,7 @@ mod messages;
 mod options;
 mod saver;
 mod settings;
+mod solo;
 mod sound;
 mod stream;
 mod win;
@@ -53,7 +54,12 @@ fn main() {
     let options = Options::load();
     match mode {
         Mode::Settings => settings::show(&options),
-        Mode::Run => saver::report(saver::run(&options)),
+        // Nothing to do if another screen saver already has the screen.
+        Mode::Run => {
+            if let Some(turn) = solo::claim() {
+                saver::report(saver::run(&options, &turn));
+            }
+        }
         Mode::Watch => hotspot::watch(),
         // No one to tell, and nothing should hold up an uninstall.
         Mode::Forget => drop(hotspot::forget()),

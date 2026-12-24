@@ -8,6 +8,7 @@ use crate::gpu::{FORMAT, Gpu, Picture, Scene};
 use crate::host;
 use crate::messages::{self, Inbox, Schedule};
 use crate::options::Options;
+use crate::solo::Turn;
 use crate::stream::hash;
 use crate::win::{error_box, instance, wide};
 use raw_window_handle::{
@@ -127,7 +128,7 @@ fn clock_seed() -> u64 {
 }
 
 /// Runs full screen on every monitor until the user touches something.
-pub fn run(options: &Options) -> Result<(), String> {
+pub fn run(options: &Options, turn: &Turn) -> Result<(), String> {
     register()?;
     let mut monitors: Vec<RECT> = Vec::new();
     // SAFETY: The callback gets the address of `monitors`, which outlives the enumeration.
@@ -172,7 +173,13 @@ pub fn run(options: &Options) -> Result<(), String> {
     if let Some(display) = displays.first() {
         take_focus(display.window);
     }
-    play(&gpu, displays, dissolve::SECONDS, options.battery_saver)
+    play(
+        &gpu,
+        displays,
+        dissolve::SECONDS,
+        options.battery_saver,
+        Some(turn),
+    )
 }
 
 /// Brings a window to the front and gives it the keyboard. Windows refuses
@@ -206,7 +213,7 @@ pub fn preview(options: &Options, parent: HWND) -> Result<(), String> {
     // SAFETY: The window is our own, and the value is a flag, not a pointer.
     unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, 1) };
     let display = Display::new(&gpu, options, window, None, 0)?;
-    let played = play(&gpu, vec![display], 0.0, false);
+    let played = play(&gpu, vec![display], 0.0, false, None);
     // The preview box can go at any moment, and failing to draw in it as it
     // goes is no fault.
     // SAFETY: A handle that is stale or null only makes the call fail.
@@ -224,9 +231,19 @@ const KEY_CHECK: Duration = Duration::from_millis(50);
 /// How often to look at the power again.
 const POWER_CHECK: Duration = Duration::from_secs(10);
 
+/// How often to look for a saver that Windows has started.
+const YIELD_CHECK: Duration = Duration::from_secs(1);
+
 /// Animates until asked to quit, or until the graphics device fails. With `saving`, it is dimmer
 /// and draws less often while the computer is on its battery.
-fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64, saving: bool) -> Result<(), String> {
+fn play(
+    gpu: &Gpu,
+    mut displays: Vec<Display>,
+    opening: f64,
+    saving: bool,
+    turn: Option<&Turn>,
+) -> Result<(), String> {
+    let mut yielded = Instant::now();
     let started = Instant::now();
     let mut checked: Option<Instant> = None;
     let mut on_battery = false;
@@ -280,6 +297,13 @@ fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64, saving: bool) -> Re
         } else {
             1.0
         };
+        // Windows may start its own saver over one that a hot corner started.
+        if yielded.elapsed() >= YIELD_CHECK {
+            yielded = Instant::now();
+            if turn.is_some_and(Turn::overtaken) {
+                STOP.store(true, Ordering::Relaxed);
+            }
+        }
         // A key press counts even if another program has the keyboard.
         // Looking at every key costs a call each, so it is done a few times a second.
         if interactive && looked.elapsed() >= KEY_CHECK {

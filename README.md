@@ -68,6 +68,7 @@ Copy `TravelerScreenSaver.scr` somewhere permanent, then right click it and choo
 | `src/atlas.rs` | The symbols and their glow |
 | `src/capture.rs` | The picture of the desktop used by the dissolve |
 | `src/saver.rs` | Windows, timer and input |
+| `src/solo.rs` | Keeps CodeGator screen savers from running on top of one another |
 | `src/settings.rs` | The Settings dialog |
 | `src/options.rs` | Settings stored in the registry |
 | `fonts/`, `assets/` | The Travelers font and the About icon |
@@ -98,6 +99,9 @@ Choose a corner in Settings and press OK. A small background process
 when you sign in. Choosing "Off" removes it, and so does uninstalling, for the
 person who uninstalls. Starting the screen saver this way
 does not lock the computer.
+
+Only one CodeGator screen saver runs at a time, so two hot corners on the same spot start just one.
+If Windows then starts its own screen saver, the one from the hot corner makes way for it.
 
 - **Cold Corner** is a second corner. While the mouse rests there, Windows does not start the
   screen saver, which is handy during a film or a presentation. It must differ from the hot corner.
