@@ -760,12 +760,34 @@ mod tests {
         );
     }
 
+    /// A scratch folder that is deleted when it goes out of scope, even if the test fails.
+    struct Scratch(PathBuf);
+
+    impl std::ops::Deref for Scratch {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for Scratch {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     /// An empty folder of this test's own.
-    fn folder(name: &str) -> PathBuf {
+    fn folder(name: &str) -> Scratch {
         let folder = std::env::temp_dir().join(format!("tss-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
-        folder
+        Scratch(folder)
     }
 
     #[test]

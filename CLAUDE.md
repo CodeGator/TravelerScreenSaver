@@ -29,7 +29,8 @@ published and the next branch exists.
    `TravelerScreenSaver v<version>`, and **Check** on `main`.
 4. **Check the draft's assets and checksums** (the installer, the portable zip and
    `SHA256SUMS.txt`): download them into a new, empty folder under `target/` and run
-   `sha256sum -c SHA256SUMS.txt` there. Don't run what was downloaded.
+   `sha256sum -c SHA256SUMS.txt` there. Don't run what was downloaded; delete that folder once
+   the check has passed.
 5. **Publish it:** `gh release edit v<version> --draft=false --latest`. Check the tag `v<version>`
    is on the pushed commit. Don't change a published release; raise the version instead.
 6. **Start the next version branch** from `main`: `git switch -c <next> main`, where `<next>` is
