@@ -567,6 +567,8 @@ impl Inbox {
     }
 }
 
+/// How often, in seconds, the inbox is looked at.
+const LOOK: f64 = 3.0;
 /// The most messages kept waiting to be sent from the inbox.
 const WAITING: usize = 20;
 
@@ -611,12 +613,17 @@ impl Schedule {
         self
     }
 
-    /// Looks for new mail about once a second.
+    /// Looks for new mail every few seconds, but not while a message is up, as nothing could be
+    /// done with it yet. What was added then is found afterwards.
     fn collect(&mut self, seconds: f64) {
-        let Some(inbox) = self.inbox.as_mut().filter(|_| seconds >= self.look) else {
+        let Some(inbox) = self
+            .inbox
+            .as_mut()
+            .filter(|_| self.message.is_none() && seconds >= self.look)
+        else {
             return;
         };
-        self.look = seconds + 1.0;
+        self.look = seconds + LOOK;
         self.queue.extend(inbox.poll());
         while self.queue.len() > WAITING {
             self.queue.pop_front();
@@ -994,16 +1001,19 @@ mod tests {
             Schedule::new(parse(BUILT_IN), 5).with_inbox(Some(Inbox::at(file.clone())));
         assert!(schedule.at(1.0).is_none());
         std::fs::write(&file, "!!first\nsecond\n").unwrap();
-        let (message, age) = schedule.at(2.0).unwrap();
+        // The inbox is not looked at again until its interval is up.
+        assert!(schedule.at(1.0 + LOOK - 0.1).is_none());
+        let now = 1.0 + LOOK;
+        let (message, age) = schedule.at(now).unwrap();
         assert_eq!((message.level, age), (Level::Critical, 0.0));
         let ends = message.duration();
         // The second waits until the first is gone.
         assert_eq!(
-            schedule.at(2.0 + ends - 1.0).unwrap().0.level,
+            schedule.at(now + ends - 1.0).unwrap().0.level,
             Level::Critical
         );
-        assert!(schedule.at(2.0 + ends + 0.1).is_none());
-        let (message, age) = schedule.at(2.0 + ends + 1.2).unwrap();
+        assert!(schedule.at(now + ends + 0.1).is_none());
+        let (message, age) = schedule.at(now + ends + 1.2).unwrap();
         assert_eq!((message.level, age), (Level::Message, 0.0));
         let _ = std::fs::remove_dir_all(folder);
     }
