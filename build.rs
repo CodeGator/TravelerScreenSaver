@@ -246,9 +246,16 @@ fn licenses() {
             .iter()
             .map(|d| d.join(format!("{name}-{version}")))
             .find(|d| d.is_dir());
+        // Cargo only fetches the packages a build needs, so one for another platform may be missing
+        // without harm. Say so, so that a wrong CARGO_HOME does not pass unnoticed.
         let (man, files) = match &dir {
             Some(d) => (read_manifest(d), license_files(d)),
-            None => (Manifest::default(), vec![]),
+            None => {
+                println!(
+                    "cargo:warning=No package for {name} {version} under {dirs:?}; its license text is a placeholder."
+                );
+                (Manifest::default(), vec![])
+            }
         };
         if apache.is_none()
             && let Some((_, t)) = files.iter().find(|(n, t)| {
