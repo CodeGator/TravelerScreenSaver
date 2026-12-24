@@ -43,6 +43,21 @@
               Condition='(REMOVE="ALL") AND (NOT UPGRADINGPRODUCTCODE)' />
     </InstallExecuteSequence>
 
+    <!--
+      After an install or upgrade, starts the hot corner watcher again. Replacing
+      the screen saver ends a watcher that is running (it holds the file), and
+      nothing else would start it before the next sign in. It runs as an
+      immediate action after the files are in place, so that it starts in the
+      session of the person installing, where the mouse is. A watcher started
+      while no corner is chosen ends at once.
+    -->
+    <CustomAction Id="StartWatcher" Directory="System64Folder"
+                  ExeCommand='"[System64Folder]TravelerScreenSaver.scr" /w'
+                  Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="StartWatcher" After="InstallFinalize" Condition="NOT REMOVE" />
+    </InstallExecuteSequence>
+
     <Feature Id="Main" Title="TravelerScreenSaver">
       <ComponentRef Id="ScreenSaver" />
     </Feature>
