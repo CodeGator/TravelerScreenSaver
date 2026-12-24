@@ -3,7 +3,7 @@
 
 use crate::messages::Level;
 use std::ptr::{null, null_mut};
-use std::sync::Mutex;
+use std::sync::OnceLock;
 use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 
 const RATE: u32 = 22_050;
@@ -52,20 +52,31 @@ impl Tone {
 /// How long the stream lasts, in seconds.
 pub const SECONDS: f32 = 0.9375;
 
-/// The sound being played, which must stay put until it is over.
-static PLAYING: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+/// The sound of each kind of message, made once. Windows plays from these while a sound is going
+/// on, so they are never changed or freed.
+static WAVES: OnceLock<[Vec<u8>; 3]> = OnceLock::new();
+
+fn sound_of(level: Level) -> &'static [u8] {
+    let waves = WAVES.get_or_init(|| {
+        [Level::Message, Level::Alert, Level::Critical]
+            .map(|level| wave(&samples(&Tone::of(level))))
+    });
+    match level {
+        Level::Message => &waves[0],
+        Level::Alert => &waves[1],
+        Level::Critical => &waves[2],
+    }
+}
 
 /// Starts the beeps for a kind of message, stopping whatever was playing.
 pub fn incoming(level: Level) {
-    let wave = wave(&samples(&Tone::of(level)));
-    let mut playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
-    // SAFETY: A null sound stops playback. The sound that follows stays in `PLAYING`, which is not
-    // changed again until this call stops it.
+    let wave = sound_of(level);
+    // SAFETY: A null sound stops playback. The sound that follows is `'static` and never changed,
+    // so it outlasts the playback that reads it.
     unsafe {
         PlaySoundW(null(), null_mut(), 0);
-        *playing = wave;
         PlaySoundW(
-            playing.as_ptr().cast(),
+            wave.as_ptr().cast(),
             null_mut(),
             SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
         );
@@ -74,7 +85,6 @@ pub fn incoming(level: Level) {
 
 /// Silences the beeps.
 pub fn stop() {
-    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: A null sound stops playback.
     unsafe { PlaySoundW(null(), null_mut(), 0) };
 }
