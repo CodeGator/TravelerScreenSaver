@@ -5,7 +5,7 @@
 
 use crate::stream::{hash, unit};
 use std::collections::VecDeque;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -557,21 +557,36 @@ impl Inbox {
     /// The messages that have been added since the last time. A line that is still being written
     /// waits until it is complete.
     pub fn poll(&mut self) -> Vec<Text> {
-        let Ok(bytes) = read_limited(&self.file) else {
-            // Gone, or too large to be an inbox: start again if it comes back.
-            self.seen = 0;
-            return Vec::new();
+        let new = match self.read_new() {
+            Ok(new) => new,
+            // Gone: start again if it comes back.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.seen = 0;
+                return Vec::new();
+            }
+            // Busy, as while another program is writing to it: keep the place, so that what was
+            // sent is not sent again, and try again next time.
+            Err(_) => return Vec::new(),
         };
-        // Emptied, or replaced by something shorter.
-        if (bytes.len() as u64) < self.seen {
-            self.seen = 0;
-        }
-        let new = &bytes[self.seen as usize..];
         let Some(end) = new.iter().rposition(|&b| b == b'\n') else {
             return Vec::new();
         };
         self.seen += end as u64 + 1;
         parse(&String::from_utf8_lossy(&new[..=end]))
+    }
+
+    /// The bytes after those already seen, at most `LARGEST` of them. Starts again from the
+    /// top if the file has become shorter.
+    fn read_new(&mut self) -> std::io::Result<Vec<u8>> {
+        let mut file = std::fs::File::open(&self.file)?;
+        // Emptied, or replaced by something shorter.
+        if file.metadata()?.len() < self.seen {
+            self.seen = 0;
+        }
+        file.seek(SeekFrom::Start(self.seen))?;
+        let mut bytes = Vec::new();
+        file.take(LARGEST).read_to_end(&mut bytes)?;
+        Ok(bytes)
     }
 }
 
@@ -970,6 +985,43 @@ mod tests {
         assert!(inbox.poll().is_empty());
         std::fs::write(&file, "back\n").unwrap();
         assert_eq!(inbox.poll()[0].words, "back");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_busy_inbox_does_not_send_its_old_lines_again() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = folder("busy");
+        let file = folder.join("inbox.txt");
+        std::fs::write(&file, "old news\n").unwrap();
+        let mut inbox = Inbox::at(file.clone());
+        std::fs::write(&file, "old news\nnew\n").unwrap();
+        assert_eq!(inbox.poll()[0].words, "new");
+        // Held open by a writer that shares nothing, so that reading it fails.
+        let held = std::fs::OpenOptions::new()
+            .write(true)
+            .share_mode(0)
+            .open(&file)
+            .unwrap();
+        assert!(inbox.poll().is_empty());
+        drop(held);
+        assert!(inbox.poll().is_empty());
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn an_inbox_larger_than_a_list_still_works() {
+        let folder = folder("large");
+        let file = folder.join("inbox.txt");
+        std::fs::write(&file, vec![b'x'; LARGEST as usize + 10]).unwrap();
+        let mut inbox = Inbox::at(file.clone());
+        let mut open = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap();
+        open.write_all(b"\nlate\n").unwrap();
+        assert_eq!(inbox.poll()[0].words, "late");
         let _ = std::fs::remove_dir_all(folder);
     }
 
