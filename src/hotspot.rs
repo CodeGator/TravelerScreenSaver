@@ -30,6 +30,15 @@ pub struct Dwell {
 }
 
 impl Dwell {
+    /// For a watcher that has just started: a mouse already in the corner,
+    /// as it often is at sign in, must leave and come back before it counts.
+    pub fn starting() -> Self {
+        Self {
+            since: None,
+            spent: true,
+        }
+    }
+
     pub fn update(&mut self, inside: bool, now: Instant, needed: Duration) -> bool {
         if !inside {
             *self = Self::default();
@@ -134,7 +143,7 @@ pub fn watch() {
 
     let mut options = Options::load();
     let mut read = Instant::now();
-    let mut dwell = Dwell::default();
+    let mut dwell = Dwell::starting();
     loop {
         if read.elapsed() >= Duration::from_secs(2) {
             options = Options::load();
@@ -232,5 +241,18 @@ mod tests {
         assert!(!dwell.update(false, after(61), needed));
         assert!(!dwell.update(true, after(62), needed));
         assert!(dwell.update(true, after(65), needed));
+    }
+
+    #[test]
+    fn a_mouse_already_in_the_corner_must_leave_first() {
+        let start = Instant::now();
+        let after = |s| start + Duration::from_secs(s);
+        let needed = Duration::from_secs(3);
+        let mut dwell = Dwell::starting();
+        assert!(!dwell.update(true, start, needed));
+        assert!(!dwell.update(true, after(10), needed));
+        assert!(!dwell.update(false, after(11), needed));
+        assert!(!dwell.update(true, after(12), needed));
+        assert!(dwell.update(true, after(15), needed));
     }
 }
