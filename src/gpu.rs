@@ -39,8 +39,10 @@ struct Screen {
     /// How much of the desktop is taken away behind each head, from 0 (none,
     /// the desktop stays in view) to 1 (all of it, leaving the dark).
     dark: f32,
+    /// How bright the symbols are, from 0 to 1.
+    dim: f32,
     /// Keeps `heads` on a 16 byte boundary, as the shader does.
-    _pad: [f32; 3],
+    _pad: [f32; 2],
     heads: [f32; MAX_ROWS],
 }
 
@@ -325,6 +327,8 @@ pub struct Scene {
     beeped: Option<u64>,
     /// Whether a message arrives with a sound.
     sound: bool,
+    /// How bright the symbols are, from 0 to 1.
+    dim: f32,
     /// What has been pulled for each place of the message with this number.
     pulls: (u64, Vec<Option<Pull>>),
     /// The front cells that are gone from the stream, leaving holes.
@@ -404,6 +408,7 @@ impl Scene {
             schedule: None,
             beeped: None,
             sound: options.sound,
+            dim: 1.0,
             pulls: (0, Vec::new()),
             taken: HashSet::new(),
             uniform,
@@ -411,6 +416,11 @@ impl Scene {
             symbols: Vec::new(),
             buffer: symbol_buffer(gpu, 1024),
         }
+    }
+
+    /// Sets how bright the symbols are, from 0 to 1.
+    pub fn set_dim(&mut self, dim: f32) {
+        self.dim = dim;
     }
 
     /// Has this screen show the messages.
@@ -479,7 +489,8 @@ impl Scene {
             } else {
                 darkness(progress)
             },
-            _pad: [0.0; 3],
+            dim: self.dim,
+            _pad: [0.0; 2],
             heads,
         };
         gpu.queue

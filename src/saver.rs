@@ -5,7 +5,8 @@ use crate::colors;
 use crate::dissolve;
 use crate::glitch;
 use crate::gpu::{FORMAT, Gpu, Picture, Scene};
-use crate::messages::{self, Schedule};
+use crate::host;
+use crate::messages::{self, Inbox, Schedule};
 use crate::options::Options;
 use crate::win::{error_box, instance, wide};
 use raw_window_handle::{
@@ -155,7 +156,7 @@ pub fn run(options: &Options) -> Result<(), String> {
         let mut display = Display::new(&gpu, options, window, picture.as_ref(), index)?;
         // Messages appear on the primary monitor only.
         if bounds.left == 0 && bounds.top == 0 {
-            let schedule = Schedule::new(messages::load(), clock_seed());
+            let schedule = Schedule::new(messages::load(), clock_seed()).with_inbox(Inbox::open());
             display.scene.carry_messages(schedule);
         }
         displays.push(display);
@@ -169,7 +170,7 @@ pub fn run(options: &Options) -> Result<(), String> {
     if let Some(display) = displays.first() {
         take_focus(display.window);
     }
-    play(&gpu, displays, dissolve::SECONDS)
+    play(&gpu, displays, dissolve::SECONDS, options.battery_saver)
 }
 
 /// Brings a window to the front and gives it the keyboard. Windows refuses
@@ -203,7 +204,7 @@ pub fn preview(options: &Options, parent: HWND) -> Result<(), String> {
     // SAFETY: The window is our own, and the value is a flag, not a pointer.
     unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, 1) };
     let display = Display::new(&gpu, options, window, None, 0)?;
-    let played = play(&gpu, vec![display], 0.0);
+    let played = play(&gpu, vec![display], 0.0, false);
     // The preview box can go at any moment, and failing to draw in it as it
     // goes is no fault.
     // SAFETY: A handle that is stale or null only makes the call fail.
@@ -213,9 +214,18 @@ pub fn preview(options: &Options, parent: HWND) -> Result<(), String> {
     played
 }
 
-/// Animates until asked to quit, or until the graphics device fails.
-fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64) -> Result<(), String> {
+/// How bright the symbols are, and how long to wait between frames, on a battery.
+const BATTERY_DIM: f32 = 0.65;
+const BATTERY_PAUSE: Duration = Duration::from_millis(16);
+/// How often to look at the power again.
+const POWER_CHECK: Duration = Duration::from_secs(10);
+
+/// Animates until asked to quit, or until the graphics device fails. With `saving`, it is dimmer
+/// and draws less often while the computer is on its battery.
+fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64, saving: bool) -> Result<(), String> {
     let started = Instant::now();
+    let mut checked: Option<Instant> = None;
+    let mut on_battery = false;
     let mut stopping: Option<Instant> = None;
     let mut message = MSG::default();
     // Keys already down when this started, such as the one that started it.
@@ -242,6 +252,16 @@ fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64) -> Result<(), Strin
         // SAFETY: A handle that is stale or null only makes the call fail.
         if displays.iter().any(|d| unsafe { IsWindow(d.window) } == 0) {
             break;
+        }
+
+        if saving && checked.is_none_or(|at| at.elapsed() >= POWER_CHECK) {
+            checked = Some(Instant::now());
+            let now = host::on_battery();
+            if now != on_battery {
+                on_battery = now;
+                let dim = if now { BATTERY_DIM } else { 1.0 };
+                displays.iter_mut().for_each(|d| d.scene.set_dim(dim));
+            }
         }
 
         let seconds = started.elapsed().as_secs_f64();
@@ -271,6 +291,8 @@ fn play(gpu: &Gpu, mut displays: Vec<Display>, opening: f64) -> Result<(), Strin
         }
         if !drawn {
             std::thread::sleep(Duration::from_millis(50));
+        } else if on_battery {
+            std::thread::sleep(BATTERY_PAUSE);
         }
     }
     crate::sound::stop();

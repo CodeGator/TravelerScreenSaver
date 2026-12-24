@@ -4,6 +4,7 @@
 //! No Windows or GPU code lives here.
 
 use crate::stream::{hash, unit};
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -528,7 +529,56 @@ impl Message {
     }
 }
 
-/// Sends messages at random times.
+/// A file that other programs add lines to, in the form of the user's own list, to have them
+/// sent while the screen saver runs: `echo !!BUILD FAILED >> inbox.txt`. Only lines added after
+/// the screen saver starts are sent.
+pub struct Inbox {
+    file: PathBuf,
+    /// How much of the file has been read.
+    seen: u64,
+}
+
+/// The file beside the user's own list that `Inbox` reads.
+fn inbox_file() -> Option<PathBuf> {
+    own_file().map(|file| file.with_file_name("inbox.txt"))
+}
+
+impl Inbox {
+    /// The user's inbox, as it is now.
+    pub fn open() -> Option<Self> {
+        inbox_file().map(Self::at)
+    }
+
+    fn at(file: PathBuf) -> Self {
+        let seen = std::fs::metadata(&file).map_or(0, |m| m.len());
+        Self { file, seen }
+    }
+
+    /// The messages that have been added since the last time. A line that is still being written
+    /// waits until it is complete.
+    pub fn poll(&mut self) -> Vec<Text> {
+        let Ok(bytes) = read_limited(&self.file) else {
+            // Gone, or too large to be an inbox: start again if it comes back.
+            self.seen = 0;
+            return Vec::new();
+        };
+        // Emptied, or replaced by something shorter.
+        if (bytes.len() as u64) < self.seen {
+            self.seen = 0;
+        }
+        let new = &bytes[self.seen as usize..];
+        let Some(end) = new.iter().rposition(|&b| b == b'\n') else {
+            return Vec::new();
+        };
+        self.seen += end as u64 + 1;
+        parse(&String::from_utf8_lossy(&new[..=end]))
+    }
+}
+
+/// The most messages kept waiting to be sent from the inbox.
+const WAITING: usize = 20;
+
+/// Sends messages at random times, and those from the inbox as soon as the screen is free.
 pub struct Schedule {
     texts: Vec<Text>,
     seed: u64,
@@ -537,6 +587,11 @@ pub struct Schedule {
     start: f64,
     message: Option<Message>,
     last: usize,
+    inbox: Option<Inbox>,
+    /// From the inbox, not yet sent.
+    queue: VecDeque<Text>,
+    /// When the inbox is next looked at.
+    look: f64,
 }
 
 fn between((low, high): (f64, f64), roll: u64) -> f64 {
@@ -552,13 +607,36 @@ impl Schedule {
             start: between(FIRST, hash(seed, 0, 0, 402)),
             message: None,
             last: usize::MAX,
+            inbox: None,
+            queue: VecDeque::new(),
+            look: 0.0,
+        }
+    }
+
+    /// Has the messages that arrive in `inbox` sent as soon as the screen is free.
+    pub fn with_inbox(mut self, inbox: Option<Inbox>) -> Self {
+        self.inbox = inbox;
+        self
+    }
+
+    /// Looks for new mail about once a second.
+    fn collect(&mut self, seconds: f64) {
+        let Some(inbox) = self.inbox.as_mut().filter(|_| seconds >= self.look) else {
+            return;
+        };
+        self.look = seconds + 1.0;
+        self.queue.extend(inbox.poll());
+        while self.queue.len() > WAITING {
+            self.queue.pop_front();
         }
     }
 
     /// The message on screen at this moment and how long it has been there.
     /// Time must not run backwards.
     pub fn at(&mut self, seconds: f64) -> Option<(&Message, f64)> {
-        if self.texts.is_empty() || seconds < self.start {
+        self.collect(seconds);
+        let mail = self.message.is_none() && !self.queue.is_empty();
+        if !mail && (self.texts.is_empty() || seconds < self.start) {
             return None;
         }
         if self
@@ -572,7 +650,14 @@ impl Schedule {
             self.start = seconds + wait;
             return None;
         }
-        if self.message.is_none() {
+        if self.message.is_none()
+            && let Some(text) = self.queue.pop_front()
+        {
+            let id = hash(self.seed, 4, self.sent as i64, 402);
+            let roll = hash(self.seed, 5, self.sent as i64, 402);
+            self.message = Some(Message::new(&delivered(&text, roll), id));
+            self.start = seconds;
+        } else if self.message.is_none() {
             // Critical ones are rare.
             let roll = unit(hash(self.seed, 1, self.sent as i64, 402));
             let level = match roll {
@@ -851,5 +936,62 @@ mod tests {
         assert!((FIRST.0..=FIRST.1 + 0.1).contains(&arrivals[0]));
         assert!(arrivals.windows(2).all(|p| p[1] - p[0] > BETWEEN.0 + HOLD));
         assert!((8..25).contains(&arrivals.len()), "{}", arrivals.len());
+    }
+
+    #[test]
+    fn the_inbox_sends_only_what_is_added() {
+        let folder = folder("inbox");
+        let file = folder.join("inbox.txt");
+        std::fs::write(&file, "old news\n").unwrap();
+        let mut inbox = Inbox::at(file.clone());
+        assert!(inbox.poll().is_empty());
+
+        let mut open = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap();
+        // A line that is not finished waits.
+        open.write_all(b"!!build failed\nhalf a li").unwrap();
+        let got: Vec<_> = inbox
+            .poll()
+            .iter()
+            .map(|t| (t.level, t.words.clone()))
+            .collect();
+        assert_eq!(got, [(Level::Critical, "build failed".to_string())]);
+        assert!(inbox.poll().is_empty());
+        open.write_all(b"ne\n").unwrap();
+        assert_eq!(inbox.poll()[0].words, "half a line");
+
+        // Emptied, then added to again.
+        std::fs::write(&file, "fresh\n").unwrap();
+        assert_eq!(inbox.poll()[0].words, "fresh");
+        // Removed, then made again.
+        std::fs::remove_file(&file).unwrap();
+        assert!(inbox.poll().is_empty());
+        std::fs::write(&file, "back\n").unwrap();
+        assert_eq!(inbox.poll()[0].words, "back");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn mail_goes_ahead_of_the_schedule_but_not_over_a_message() {
+        let folder = folder("mail");
+        let file = folder.join("inbox.txt");
+        let mut schedule =
+            Schedule::new(parse(BUILT_IN), 5).with_inbox(Some(Inbox::at(file.clone())));
+        assert!(schedule.at(1.0).is_none());
+        std::fs::write(&file, "!!first\nsecond\n").unwrap();
+        let (message, age) = schedule.at(2.0).unwrap();
+        assert_eq!((message.level, age), (Level::Critical, 0.0));
+        let ends = message.duration();
+        // The second waits until the first is gone.
+        assert_eq!(
+            schedule.at(2.0 + ends - 1.0).unwrap().0.level,
+            Level::Critical
+        );
+        assert!(schedule.at(2.0 + ends + 0.1).is_none());
+        let (message, age) = schedule.at(2.0 + ends + 1.2).unwrap();
+        assert_eq!((message.level, age), (Level::Message, 0.0));
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

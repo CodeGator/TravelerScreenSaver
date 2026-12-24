@@ -10,6 +10,8 @@ struct Screen {
     seed: u32,
     // How much of the desktop goes dark behind a head, from 0 to 1.
     dark: f32,
+    // How bright the symbols are, from 0 to 1.
+    dim: f32,
     // How far each row's leading symbol has got, four rows to a vector.
     heads: array<vec4f, 64>,
 }
@@ -128,6 +130,6 @@ fn symbol_fragment(in: Drawn) -> @location(0) vec4f {
     let uv = in.tile.xy + clamp(q, vec2f(0.0), vec2f(1.0)) * in.tile.zw;
     let coverage = textureSample(atlas, smooth_sampler, uv).r * inside;
     let color = mix(in.halo, in.core.rgb, smoothstep(0.4, 0.9, coverage));
-    let alpha = coverage * in.core.a;
+    let alpha = coverage * in.core.a * screen.dim;
     return vec4f(color * alpha, alpha);
 }

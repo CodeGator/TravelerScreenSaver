@@ -31,6 +31,13 @@ pub enum Corner {
     BottomRight,
 }
 
+fn corner_named(name: &str) -> Corner {
+    CORNERS
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map_or(Corner::Off, |&(_, corner)| corner)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Options {
@@ -43,6 +50,14 @@ pub struct Options {
     pub hot_corner: String,
     /// How long the mouse rests in the corner before the saver starts.
     pub hot_seconds: i32,
+    /// One of the names in `CORNERS`: while the mouse rests here, the screen saver does not start.
+    pub block_corner: String,
+    /// Whether the hot corner leaves things alone while a program is full screen, a presentation
+    /// is on, or Windows has notifications turned off.
+    pub spare_busy: bool,
+    /// Whether the screen saver is dimmer, and draws less often, while the computer runs on its
+    /// battery.
+    pub battery_saver: bool,
     /// Whether a message or alert arrives with a sound.
     pub sound: bool,
 }
@@ -55,6 +70,9 @@ impl Default for Options {
             scroll_speed: 70,
             hot_corner: "Off".to_string(),
             hot_seconds: 3,
+            block_corner: "Off".to_string(),
+            spare_busy: true,
+            battery_saver: true,
             sound: true,
         }
     }
@@ -77,10 +95,11 @@ impl Options {
     }
 
     pub fn corner(&self) -> Corner {
-        CORNERS
-            .iter()
-            .find(|(name, _)| *name == self.hot_corner)
-            .map_or(Corner::Off, |&(_, corner)| corner)
+        corner_named(&self.hot_corner)
+    }
+
+    pub fn blocking_corner(&self) -> Corner {
+        corner_named(&self.block_corner)
     }
 
     pub fn load() -> Self {
@@ -160,7 +179,8 @@ mod tests {
     fn round_trips() {
         let json = concat!(
             r#"{"SymbolSize":48,"GlowColor":"Lime","ScrollSpeed":90,"#,
-            r#""HotCorner":"Top right","HotSeconds":4,"Sound":false}"#
+            r#""HotCorner":"Top right","HotSeconds":4,"BlockCorner":"Bottom left","#,
+            r#""SpareBusy":false,"BatterySaver":false,"Sound":false}"#
         );
         let options = Options::from_json(json);
         assert_eq!((options.symbol_size, options.scroll_speed), (48, 90));

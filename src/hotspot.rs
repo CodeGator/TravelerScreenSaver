@@ -10,9 +10,16 @@ use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::System::Power::{
+    ES_CONTINUOUS, ES_DISPLAY_REQUIRED, SetThreadExecutionState,
+};
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows_sys::Win32::UI::Shell::{
+    QUERY_USER_NOTIFICATION_STATE, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME,
+    QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -96,11 +103,10 @@ unsafe extern "system" fn collect(
     TRUE
 }
 
-/// Whether the mouse is in the corner with nothing else going on.
-fn waiting_in(corner: Corner) -> bool {
+/// Whether the mouse is in a corner of the desktop.
+fn mouse_in(corner: Corner) -> bool {
     let mut point = POINT::default();
     let mut screens: Vec<RECT> = Vec::new();
-    let mut running = 0i32;
     // SAFETY: Every pointer is to a local of the type the call fills, and the vector outlives the
     // enumeration that fills it.
     unsafe {
@@ -114,6 +120,16 @@ fn waiting_in(corner: Corner) -> bool {
             Some(collect),
             &mut screens as *mut _ as LPARAM,
         );
+    }
+    in_corner(corner, &screens, point.x, point.y)
+}
+
+/// Whether nothing is in the way of starting the screen saver: it is not already running, nothing
+/// is being dragged, and, if `spare_busy`, nothing is full screen or being presented.
+fn free_to_start(spare_busy: bool) -> bool {
+    let mut running = 0i32;
+    // SAFETY: Every pointer is to a local of the type the call fills.
+    unsafe {
         SystemParametersInfoW(
             SPI_GETSCREENSAVERRUNNING,
             0,
@@ -122,11 +138,34 @@ fn waiting_in(corner: Corner) -> bool {
         );
         // Not while something is being dragged.
         let held = [1, 2, 4].iter().any(|&button| GetAsyncKeyState(button) < 0);
-        running == 0 && !held && in_corner(corner, &screens, point.x, point.y)
+        running == 0 && !held && !(spare_busy && busy())
     }
 }
 
-/// Watches the mouse until the corner is turned off.
+/// Whether a program is full screen, a presentation is on, or Windows is holding notifications back.
+fn busy() -> bool {
+    let mut state: QUERY_USER_NOTIFICATION_STATE = 0;
+    // SAFETY: `state` is a local for the call to fill.
+    let status = unsafe { SHQueryUserNotificationState(&mut state) };
+    status >= 0
+        && matches!(
+            state,
+            QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE | QUNS_QUIET_TIME
+        )
+}
+
+/// Keeps Windows from starting the screen saver or turning the display off, or stops doing so.
+fn keep_awake(on: bool) {
+    let flags = if on {
+        ES_CONTINUOUS | ES_DISPLAY_REQUIRED
+    } else {
+        ES_CONTINUOUS
+    };
+    // SAFETY: Takes flags and no pointers. It lasts as long as this thread, or until changed.
+    unsafe { SetThreadExecutionState(flags) };
+}
+
+/// Watches the mouse until no corner is in use.
 pub fn watch() {
     let name = wide(r"Local\TravelerScreenSaver_HotCorner");
     // Held until the process ends, so that only one watches.
@@ -144,16 +183,26 @@ pub fn watch() {
     let mut options = Options::load();
     let mut read = Instant::now();
     let mut dwell = Dwell::starting();
+    let mut kept = false;
     loop {
         if read.elapsed() >= Duration::from_secs(2) {
             options = Options::load();
             read = Instant::now();
         }
-        if options.corner() == Corner::Off {
+        let (start, block) = (options.corner(), options.blocking_corner());
+        if start == Corner::Off && block == Corner::Off {
+            keep_awake(false);
             return;
         }
+        // While the mouse rests in the blocking corner, Windows does not start the screen saver.
+        let blocking = block != Corner::Off && block != start && mouse_in(block);
+        if blocking != kept {
+            keep_awake(blocking);
+            kept = blocking;
+        }
         let needed = Duration::from_secs(options.hot_seconds as u64);
-        if dwell.update(waiting_in(options.corner()), Instant::now(), needed)
+        let waiting = start != Corner::Off && mouse_in(start) && free_to_start(options.spare_busy);
+        if dwell.update(waiting, Instant::now(), needed)
             && let Ok(program) = std::env::current_exe()
             && let Ok(mut saver) = std::process::Command::new(program).arg("/s").spawn()
         {
@@ -178,7 +227,7 @@ pub fn forget() -> std::io::Result<()> {
 pub fn apply(options: &Options) -> std::io::Result<()> {
     let program = std::env::current_exe()?;
     let (key, name) = (wide(RUN_KEY), wide(RUN_VALUE));
-    if options.corner() == Corner::Off {
+    if options.corner() == Corner::Off && options.blocking_corner() == Corner::Off {
         // A watcher that is running notices the setting and ends.
         return forget();
     }

@@ -11,6 +11,7 @@ mod dissolve;
 mod editor;
 mod glitch;
 mod gpu;
+mod host;
 mod hotspot;
 mod messages;
 mod options;

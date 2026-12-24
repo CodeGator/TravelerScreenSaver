@@ -53,6 +53,7 @@ Copy `TravelerScreenSaver.scr` somewhere permanent, then right click it and choo
 | `src/messages.rs` | Messages from the future: text, timing and translation |
 | `src/editor.rs` | The Messages window |
 | `src/hotspot.rs` | The hot corner watcher |
+| `src/host.rs` | Whether the computer is on its battery |
 | `src/dissolve.rs` | The opening tear across the desktop |
 | `src/gpu.rs`, `src/shader.wgsl` | Drawing |
 | `src/atlas.rs` | The symbols and their glow |
@@ -69,6 +70,14 @@ Settings has a window for managing the messages; choose **Messages...**. The mes
 come with the screen saver are always sent, and yours are sent along with them. The built-in ones
 are listed first and cannot be changed, so new ones still arrive with later versions.
 
+### The inbox
+
+While the screen saver runs, anything added to `inbox.txt`, beside your messages in
+`%APPDATA%\CodeGator\TravelerScreenSaver`, is sent as soon as nothing else is on the screen. Each
+line is written like one in your own list: `!` marks an alert and `!!` a critical one. A script can
+use it to reach you, for example `echo !!BUILD FAILED >> inbox.txt`. Only lines added after the
+screen saver starts are sent.
+
 <p>
   <img alt="The Settings window" src="docs/images/settings.png" width="304" align="top">
   <img alt="The Messages window" src="docs/images/messages.png" width="560" align="top">
@@ -81,6 +90,16 @@ Choose a corner in Settings and press OK. A small background process
 when you sign in. Choosing "Off" removes it, and so does uninstalling, for the
 person who uninstalls. Starting the screen saver this way
 does not lock the computer.
+
+- **Cold Corner** is a second corner. While the mouse rests there, Windows does not start the
+  screen saver, which is handy during a film or a presentation. It must differ from the hot corner.
+- **Not while something is full screen** keeps the hot corner from starting the screen saver
+  while a program is full screen, a presentation is on, or Windows is holding notifications back.
+
+## Battery
+
+With **Dim and slow down on battery**, the screen saver is dimmer and draws about half as often
+while the computer is unplugged.
 
 ## Acknowledgements
 
