@@ -3,8 +3,7 @@
 use crate::about;
 use crate::colors;
 use crate::editor;
-use crate::hotspot;
-use crate::options::{CORNERS, Corner, HOT_SECONDS, Options, SCROLL_SPEEDS, SYMBOL_SIZES};
+use crate::options::{Options, SCROLL_SPEEDS, SYMBOL_SIZES};
 use crate::win::{TITLE, error_box_over, instance, wide};
 use std::cell::{Cell, RefCell};
 use std::ptr::{null, null_mut};
@@ -27,13 +26,8 @@ const ID_SPEED_LABEL: i32 = 102;
 const ID_SIZE: i32 = 103;
 const ID_SIZE_LABEL: i32 = 104;
 const ID_COLOR: i32 = 106;
-const ID_CORNER: i32 = 107;
-const ID_WAIT: i32 = 108;
-const ID_WAIT_LABEL: i32 = 109;
 const ID_MESSAGES: i32 = 110;
 const ID_SOUND: i32 = 111;
-const ID_BLOCK: i32 = 112;
-const ID_BUSY: i32 = 113;
 const ID_BATTERY: i32 = 114;
 
 // Trackbar messages, which windows-sys does not define.
@@ -195,29 +189,6 @@ fn trackbar(
     bar
 }
 
-fn combo(parent: HWND, id: i32, items: &[&str], selected: &str, bounds: [i32; 4]) -> HWND {
-    let combo = child(
-        parent,
-        "COMBOBOX",
-        "",
-        WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32,
-        id,
-        bounds,
-    );
-    for item in items {
-        let text = wide(item);
-        // SAFETY: The pointer in lparam is to a NUL terminated string that outlives the call, which
-        // copies it.
-        unsafe { SendMessageW(combo, CB_ADDSTRING, 0, text.as_ptr() as LPARAM) };
-    }
-    if let Some(index) = items.iter().position(|item| *item == selected) {
-        // SAFETY: A handle that is stale or null only makes the call fail. The message carries no
-        // pointer.
-        unsafe { SendMessageW(combo, CB_SETCURSEL, index, 0) };
-    }
-    combo
-}
-
 /// A check box, which is ticked if `on`.
 fn checkbox(parent: HWND, text: &str, id: i32, bounds: [i32; 4], on: bool) -> HWND {
     let window = child(
@@ -285,23 +256,11 @@ fn position(dialog: HWND, id: i32) -> i32 {
     unsafe { SendDlgItemMessageW(dialog, id, TBM_GETPOS, 0, 0) as i32 }
 }
 
-fn selection(dialog: HWND, id: i32) -> usize {
-    // SAFETY: A handle that is stale or null only makes the call fail. The message carries no
-    // pointer.
-    unsafe { SendDlgItemMessageW(dialog, id, CB_GETCURSEL, 0, 0) as usize }
-}
-
 fn update_labels(dialog: HWND) {
     let speed = position(dialog, ID_SPEED);
     set_text(dialog, ID_SPEED_LABEL, &format!("Scroll Speed: {speed}"));
     let size = position(dialog, ID_SIZE);
     set_text(dialog, ID_SIZE_LABEL, &format!("Symbol Size: {size}"));
-    let wait = position(dialog, ID_WAIT);
-    set_text(
-        dialog,
-        ID_WAIT_LABEL,
-        &format!("Corner Wait: {wait} seconds"),
-    );
 }
 
 /// Creates a fixed size dialog, centered over its owner or the screen.
@@ -407,7 +366,7 @@ pub fn show(options: &Options) {
     FONT.with(|font| *font.borrow_mut() = make_font(9.75, FW_NORMAL, false));
 
     let title = format!("{TITLE} Settings");
-    let window = dialog(&title, null_mut(), 304, 496, Some(settings_proc));
+    let window = dialog(&title, null_mut(), 304, 335, Some(settings_proc));
 
     child(window, "STATIC", "", 0, ID_SPEED_LABEL, [12, 9, 280, 23]);
     let speed = trackbar(
@@ -443,66 +402,11 @@ pub fn show(options: &Options) {
     );
     tooltip(window, color, "What color should we paint with?");
 
-    let corners: Vec<&str> = CORNERS.iter().map(|&(name, _)| name).collect();
-    child(window, "STATIC", "Hot Corner:", 0, -1, [12, 219, 136, 23]);
-    let corner = combo(
-        window,
-        ID_CORNER,
-        &corners,
-        &options.hot_corner,
-        [14, 245, 134, 200],
-    );
-    tooltip(
-        window,
-        corner,
-        "Resting the mouse here starts the screen saver, without locking",
-    );
-    child(window, "STATIC", "Cold Corner:", 0, -1, [156, 219, 136, 23]);
-    let block = combo(
-        window,
-        ID_BLOCK,
-        &corners,
-        &options.block_corner,
-        [156, 245, 136, 200],
-    );
-    tooltip(
-        window,
-        block,
-        "Resting the mouse here keeps Windows from starting the screen saver",
-    );
-
-    child(window, "STATIC", "", 0, ID_WAIT_LABEL, [12, 283, 280, 23]);
-    let wait = trackbar(
-        window,
-        ID_WAIT,
-        HOT_SECONDS,
-        1,
-        options.hot_seconds,
-        [12, 307, 280, 45],
-    );
-    tooltip(
-        window,
-        wait,
-        "How long should the mouse rest in the corner?",
-    );
-
-    let busy = checkbox(
-        window,
-        "Not while something is full screen",
-        ID_BUSY,
-        [12, 358, 280, 22],
-        options.spare_busy,
-    );
-    tooltip(
-        window,
-        busy,
-        "The hot corner waits while a program is full screen, a presentation is on, or Windows is holding notifications back",
-    );
     let battery = checkbox(
         window,
         "Dim and slow down on battery",
         ID_BATTERY,
-        [12, 382, 280, 22],
+        [12, 221, 280, 22],
         options.battery_saver,
     );
     tooltip(
@@ -511,24 +415,24 @@ pub fn show(options: &Options) {
         "Saves power while the computer is unplugged",
     );
 
-    button(window, "Messages...", 0, ID_MESSAGES, [12, 412, 110, 28]);
+    button(window, "Messages...", 0, ID_MESSAGES, [12, 251, 110, 28]);
     checkbox(
         window,
         "Play a sound",
         ID_SOUND,
-        [136, 414, 156, 24],
+        [136, 253, 156, 24],
         options.sound,
     );
 
-    button(window, "About", 0, ID_ABOUT, [12, 454, 82, 28]);
+    button(window, "About", 0, ID_ABOUT, [12, 293, 82, 28]);
     button(
         window,
         "OK",
         BS_DEFPUSHBUTTON as u32,
         ID_OK,
-        [122, 454, 82, 28],
+        [122, 293, 82, 28],
     );
-    button(window, "Cancel", 0, ID_CANCEL, [210, 454, 82, 28]);
+    button(window, "Cancel", 0, ID_CANCEL, [210, 293, 82, 28]);
 
     update_labels(window);
     run_dialog(window);
@@ -539,27 +443,12 @@ fn save(dialog: HWND) -> bool {
     let mut options = Options {
         scroll_speed: position(dialog, ID_SPEED),
         symbol_size: position(dialog, ID_SIZE),
-        hot_seconds: position(dialog, ID_WAIT),
         ..Options::load()
     };
     options.glow_color = colors::hex(COLOR.get());
     options.sound = is_checked(dialog, ID_SOUND);
-    options.spare_busy = is_checked(dialog, ID_BUSY);
     options.battery_saver = is_checked(dialog, ID_BATTERY);
-    if let Some(&(name, _)) = CORNERS.get(selection(dialog, ID_CORNER)) {
-        options.hot_corner = name.to_string();
-    }
-    if let Some(&(name, _)) = CORNERS.get(selection(dialog, ID_BLOCK)) {
-        options.block_corner = name.to_string();
-    }
-    if options.corner() != Corner::Off && options.corner() == options.blocking_corner() {
-        error_box_over(
-            dialog,
-            "The hot corner and the cold corner must be different.",
-        );
-        return false;
-    }
-    if let Err(error) = options.save().and_then(|()| hotspot::apply(&options)) {
+    if let Err(error) = options.save() {
         error_box_over(
             dialog,
             &format!("Failed to save the options!\nError: {error}"),

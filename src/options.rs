@@ -13,33 +13,6 @@ const LARGEST: usize = 1 << 20;
 pub const SYMBOL_SIZES: std::ops::RangeInclusive<i32> = 24..=64;
 pub const SCROLL_SPEEDS: std::ops::RangeInclusive<i32> = 30..=150;
 
-pub const HOT_SECONDS: std::ops::RangeInclusive<i32> = 1..=10;
-
-/// The corners that can start the screen saver, with their names.
-pub const CORNERS: [(&str, Corner); 5] = [
-    ("Off", Corner::Off),
-    ("Top left", Corner::TopLeft),
-    ("Top right", Corner::TopRight),
-    ("Bottom left", Corner::BottomLeft),
-    ("Bottom right", Corner::BottomRight),
-];
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Corner {
-    Off,
-    TopLeft,
-    TopRight,
-    BottomLeft,
-    BottomRight,
-}
-
-fn corner_named(name: &str) -> Corner {
-    CORNERS
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map_or(Corner::Off, |&(_, corner)| corner)
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Options {
@@ -48,15 +21,6 @@ pub struct Options {
     pub glow_color: String,
     /// How fast the front layer glides, in the same pixels per second.
     pub scroll_speed: i32,
-    /// One of the names in `CORNERS`.
-    pub hot_corner: String,
-    /// How long the mouse rests in the corner before the saver starts.
-    pub hot_seconds: i32,
-    /// One of the names in `CORNERS`: while the mouse rests here, the screen saver does not start.
-    pub block_corner: String,
-    /// Whether the hot corner leaves things alone while a program is full screen, a presentation
-    /// is on, or Windows has notifications turned off.
-    pub spare_busy: bool,
     /// Whether the screen saver is dimmer, and draws less often, while the computer runs on its
     /// battery.
     pub battery_saver: bool,
@@ -70,10 +34,6 @@ impl Default for Options {
             symbol_size: 44,
             glow_color: "Orange".to_string(),
             scroll_speed: 70,
-            hot_corner: "Off".to_string(),
-            hot_seconds: 3,
-            block_corner: "Off".to_string(),
-            spare_busy: true,
             battery_saver: true,
             sound: true,
         }
@@ -100,10 +60,6 @@ impl Options {
         take(&map, "SymbolSize", &mut options.symbol_size);
         take(&map, "GlowColor", &mut options.glow_color);
         take(&map, "ScrollSpeed", &mut options.scroll_speed);
-        take(&map, "HotCorner", &mut options.hot_corner);
-        take(&map, "HotSeconds", &mut options.hot_seconds);
-        take(&map, "BlockCorner", &mut options.block_corner);
-        take(&map, "SpareBusy", &mut options.spare_busy);
         take(&map, "BatterySaver", &mut options.battery_saver);
         take(&map, "Sound", &mut options.sound);
         options.symbol_size = options
@@ -112,18 +68,7 @@ impl Options {
         options.scroll_speed = options
             .scroll_speed
             .clamp(*SCROLL_SPEEDS.start(), *SCROLL_SPEEDS.end());
-        options.hot_seconds = options
-            .hot_seconds
-            .clamp(*HOT_SECONDS.start(), *HOT_SECONDS.end());
         options
-    }
-
-    pub fn corner(&self) -> Corner {
-        corner_named(&self.hot_corner)
-    }
-
-    pub fn blocking_corner(&self) -> Corner {
-        corner_named(&self.block_corner)
     }
 
     pub fn load() -> Self {
@@ -221,12 +166,10 @@ mod tests {
     fn round_trips() {
         let json = concat!(
             r#"{"SymbolSize":48,"GlowColor":"Lime","ScrollSpeed":90,"#,
-            r#""HotCorner":"Top right","HotSeconds":4,"BlockCorner":"Bottom left","#,
-            r#""SpareBusy":false,"BatterySaver":false,"Sound":false}"#
+            r#""BatterySaver":false,"Sound":false}"#
         );
         let options = Options::from_json(json);
         assert_eq!((options.symbol_size, options.scroll_speed), (48, 90));
-        assert_eq!(options.corner(), Corner::TopRight);
         assert!(!options.sound);
         assert!(Options::from_json("{}").sound);
         assert_eq!(serde_json::to_string(&options).unwrap(), json);
@@ -234,18 +177,11 @@ mod tests {
 
     #[test]
     fn one_bad_value_leaves_the_others() {
-        let options = Options::from_json(
-            r#"{"SymbolSize":"big","HotCorner":"Top left","HotSeconds":5,"Sound":3}"#,
-        );
+        let options = Options::from_json(r#"{"SymbolSize":"big","Sound":3}"#);
         assert_eq!(options.symbol_size, Options::default().symbol_size);
-        assert_eq!(options.corner(), Corner::TopLeft);
-        assert_eq!(options.hot_seconds, 5);
         assert!(options.sound);
         // Cut short, as by a crash while writing.
-        assert_eq!(
-            Options::from_json(r#"{"HotCorner":"Top l"#),
-            Options::default()
-        );
+        assert_eq!(Options::from_json(r#"{"SymbolSize":4"#), Options::default());
     }
 
     #[test]

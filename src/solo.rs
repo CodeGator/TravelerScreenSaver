@@ -1,4 +1,4 @@
-//! Keeps CodeGator's screen savers from running on top of one another. Each has its own hot corner
+//! Keeps CodeGator's screen savers from running on top of one another. Some have a hot corner
 //! watcher, and Windows does not count a saver that a watcher started, so the savers settle it
 //! between themselves.
 

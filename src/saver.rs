@@ -297,7 +297,7 @@ fn play(
         } else {
             1.0
         };
-        // Windows may start its own saver over one that a hot corner started.
+        // Windows may start its own saver over one that was started by hand.
         if yielded.elapsed() >= YIELD_CHECK {
             yielded = Instant::now();
             if turn.is_some_and(Turn::overtaken) {

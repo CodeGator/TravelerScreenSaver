@@ -48,8 +48,7 @@ Copy `TravelerScreenSaver.scr` somewhere permanent, then right click it and choo
 | `/s` | Run full screen on every monitor |
 | `/p <handle>` | Draw in the preview box |
 | `/c` or none | Show the settings |
-| `/w` | Watch the hot corner |
-| `/x` | Remove the Run key entry, for the uninstaller |
+| `/x` or `/w` | Remove the Run key entry that older versions added |
 
 ## Where things are
 
@@ -61,7 +60,7 @@ Copy `TravelerScreenSaver.scr` somewhere permanent, then right click it and choo
 | `src/about.rs` | The About window |
 | `src/messages.rs` | Messages from the future: text, timing and translation |
 | `src/editor.rs` | The Messages window |
-| `src/hotspot.rs` | The hot corner watcher |
+| `src/startup.rs` | Clears up after the hot corner of older versions |
 | `src/host.rs` | Whether the computer is on its battery |
 | `src/dissolve.rs` | The opening tear across the desktop |
 | `src/gpu.rs`, `src/shader.wgsl` | Drawing |
@@ -91,22 +90,6 @@ screen saver starts are sent.
   <img alt="The Settings window" src="docs/images/settings.png" width="304" align="top">
   <img alt="The Messages window" src="docs/images/messages.png" width="560" align="top">
 </p>
-
-## Hot corner
-
-Choose a corner in Settings and press OK. A small background process
-(`/w`) then watches the mouse, and is added to your Run key so that it starts
-when you sign in. Choosing "Off" removes it, and so does uninstalling, for the
-person who uninstalls. Starting the screen saver this way
-does not lock the computer.
-
-Only one CodeGator screen saver runs at a time, so two hot corners on the same spot start just one.
-If Windows then starts its own screen saver, the one from the hot corner makes way for it.
-
-- **Cold Corner** is a second corner. While the mouse rests there, Windows does not start the
-  screen saver, which is handy during a film or a presentation. It must differ from the hot corner.
-- **Not while something is full screen** keeps the hot corner from starting the screen saver
-  while a program is full screen, a presentation is on, or Windows is holding notifications back.
 
 ## Battery
 

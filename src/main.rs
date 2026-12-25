@@ -12,13 +12,13 @@ mod editor;
 mod glitch;
 mod gpu;
 mod host;
-mod hotspot;
 mod messages;
 mod options;
 mod saver;
 mod settings;
 mod solo;
 mod sound;
+mod startup;
 mod stream;
 mod win;
 
@@ -60,9 +60,8 @@ fn main() {
                 saver::report(saver::run(&options, &turn));
             }
         }
-        Mode::Watch => hotspot::watch(),
         // No one to tell, and nothing should hold up an uninstall.
-        Mode::Forget => drop(hotspot::forget()),
+        Mode::Forget => drop(startup::forget()),
         Mode::Preview(parent) => saver::report(saver::preview(&options, parent as _)),
     }
 }
