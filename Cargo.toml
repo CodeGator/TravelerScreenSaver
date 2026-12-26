@@ -1,6 +1,6 @@
 [package]
 name = "TravelerScreenSaver"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 # The oldest it is tested with: the pin in .github/workflows.
 rust-version = "1.100"
