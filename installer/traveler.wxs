@@ -33,15 +33,18 @@
     </StandardDirectory>
 
     <!--
-      At uninstall, but not at an upgrade, takes away the entry that older
-      versions added to start a corner watcher at sign in. Only for the person
-      who uninstalls.
+      At an install or upgrade, and at an uninstall that is not an upgrade,
+      takes away the entry that older versions added to start a corner watcher
+      at sign in. Only for the person who runs the installer.
     -->
     <CustomAction Id="ForgetStartup" FileRef="ScreenSaverFile" ExeCommand="/x"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="ForgetStartupAtInstall" FileRef="ScreenSaverFile" ExeCommand="/x"
                   Execute="deferred" Impersonate="yes" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="ForgetStartup" Before="RemoveFiles"
               Condition='(REMOVE="ALL") AND (NOT UPGRADINGPRODUCTCODE)' />
+      <Custom Action="ForgetStartupAtInstall" After="InstallFiles" Condition="NOT REMOVE" />
     </InstallExecuteSequence>
 
     <Feature Id="Main" Title="TravelerScreenSaver">
